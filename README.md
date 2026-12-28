@@ -223,7 +223,7 @@ When a flight with a live price is next, the app looks that price up again (`boo
 No airline publishes a link that opens one chosen flight, so the app opens the closest page that worked (`data/airlineSites.ts`), checked on 26 December 2026:
 
 - **Lists that day's flights:** Qatar Airways, Emirates, Etihad, United, Virgin Atlantic, Alaska, JetBlue, Frontier, Ryanair and Wizz Air. American should too, but asked the test browser to prove it was not a robot.
-- **Fills in the search form:** Delta, KLM, Air France, Lufthansa, SWISS and Austrian. The Lufthansa group's form sometimes changes the departure airport to New York.
+- **Fills in the search form:** Delta, KLM, Air France, Lufthansa, SWISS and Austrian. The Lufthansa group's form can change the departure airport to its own default, such as New York, unless the link also gives the airport's name, so it does.
 - **Opens with nothing filled in:** every other airline, including British Airways and Cathay Pacific. When a live price came from Kiwi.com, its page for that exact flight comes first instead.
 
 Uber's website, the Google Maps cab search, airlines and Deutsche Bahn publish no link format for this, so those links may stop filling things in. Add sites in `data/airlineSites.ts` and `data/bookingSites.ts`.

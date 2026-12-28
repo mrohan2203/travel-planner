@@ -59,7 +59,7 @@ function toPick(legs: FlightLeg[]): string {
  * be empty, or when the trip mixes airlines and no single one is sure to sell it.
  */
 function flightLinks({ from, to, departAt, link, flights = [], quote, sellers, soldBy }: Offer, party = ONE_ADULT): BookingLink[] {
-  const trip = { from: from.code!, to: to.code!, date: localClock(departAt, from.timeZone).slice(0, 10), party };
+  const trip = { from: from.code!, fromName: from.label, to: to.code!, date: localClock(departAt, from.timeZone).slice(0, 10), party };
   const several = peopleIn(party) > 1;
   const names = [...new Set(flights.map((leg) => leg.airline))];
   const mixed = names.length > 1;

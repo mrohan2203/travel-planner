@@ -13,6 +13,8 @@ import { codeOfAirline } from './world.ts';
 export interface TripSearch {
   /** Airport codes. */
   from: string;
+  /** The departure airport's name. */
+  fromName: string;
   to: string;
   /** YYYY-MM-DD, local to the departure airport. */
   date: string;
@@ -44,11 +46,15 @@ const wizz: AirlineSite = {
   home: 'https://www.wizzair.com/', children: true,
   trip: ({ from, to, date, party: { adults, children, infants } }) => `https://www.wizzair.com/en-gb/booking/select-flight/${from}/${to}/${date}/null/${adults}/${children}/${infants}/null`,
 };
-/** One form serves the whole group. It replaced the departure airport with New York in some tries. */
+/**
+ * One form serves the whole group. With only a code, it looks the airport's name up, and when
+ * that is slow it puts its own default, such as New York, in the From field. A link that also
+ * gives the name leaves it nothing to replace (checked on 28 December 2026).
+ */
 const lufthansaGroup = (home: string): AirlineSite => ({
   home, children: true,
-  trip: ({ from, to, date, party: { adults, children, infants } }) => `${home}us/en/homepage?OriginCode=${from}&DestinationCode=${to}&DepartureDate=${date}T00:00:00&PaxAdults=${adults}&PaxChildren=${children}&PaxInfants=${infants}&Cabin=E&TripType=oneway`,
-  first: 'Check the From airport, because this site can change it. Then search',
+  trip: ({ from, fromName, to, date, party: { adults, children, infants } }) => `${home}us/en/homepage?OriginCode=${from}&DestinationCode=${to}&DepartureDate=${date}T00:00:00&PaxAdults=${adults}&PaxChildren=${children}&PaxInfants=${infants}&Cabin=E&TripType=oneway&${encodeURIComponent('flightQuery.flightSegments[0].originCode.airport')}=${encodeURIComponent(`${fromName} (${from})`)}`,
+  first: 'Check the From airport, then search',
 });
 /** The form fills in but stays on a round trip. */
 const airFranceKlm = (home: string, search: string): AirlineSite => ({
@@ -168,7 +174,7 @@ export const AIRLINE_SITES: Record<string, AirlineSite> = {
 };
 
 /** Kiwi.com's own search, for airlines that are not listed above. */
-export const kiwiSearch = ({ from, to, date }: Omit<TripSearch, 'party'>) => `https://www.kiwi.com/deep?from=${from}&to=${to}&departure=${date}&lang=en`;
+export const kiwiSearch = ({ from, to, date }: Pick<TripSearch, 'from' | 'to' | 'date'>) => `https://www.kiwi.com/deep?from=${from}&to=${to}&departure=${date}&lang=en`;
 
 /** Found by the flight number, or by the name for flights recorded without one. */
 export const siteOf = ({ number, airline }: FlightLeg): AirlineSite | undefined => AIRLINE_SITES[number?.split(' ')[0] ?? codeOfAirline(airline) ?? ''];

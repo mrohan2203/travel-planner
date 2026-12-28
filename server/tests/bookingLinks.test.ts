@@ -61,6 +61,14 @@ describe('booking links', () => {
     expect(live[0]!.opens).not.toContain('may not run');
   });
 
+  it('gives the Lufthansa group the departure airport by name, so it cannot fall back to New York', () => {
+    for (const [number, airline] of [['LH 439', 'Lufthansa'], ['LX 1', 'SWISS'], ['OS 1', 'Austrian Airlines']] as const) {
+      expect(Object.fromEntries(new URL(flying([leg(number, airline, night)])[0]!.url).searchParams), airline).toMatchObject({
+        OriginCode: 'DFW', DestinationCode: 'MAA', 'flightQuery.flightSegments[0].originCode.airport': 'Dallas (DFW)',
+      });
+    }
+  });
+
   it('asks for the right number of people', () => {
     const party = { adults: 2, children: 1, infants: 1 };
     const site = (number: string, airline: string) => bookingLinks(stub({
@@ -94,7 +102,7 @@ describe('booking links', () => {
     expect(unlisted).toMatchObject({ site: 'Kiwi.com', url: 'https://www.kiwi.com/deep?from=DFW&to=MAA&departure=2027-02-04&lang=en' });
     for (const [code, { home, trip }] of Object.entries(AIRLINE_SITES)) {
       expect(airlineByCode(code), code).toBeDefined();
-      const url = new URL(trip?.({ from: 'DFW', to: 'MAA', date: '2027-02-04', party: { adults: 1, children: 0, infants: 0 } }) ?? home);
+      const url = new URL(trip?.({ from: 'DFW', fromName: 'Dallas', to: 'MAA', date: '2027-02-04', party: { adults: 1, children: 0, infants: 0 } }) ?? home);
       expect(url.protocol).toBe('https:');
       if (trip) expect(decodeURIComponent(url.href), code).toMatch(/DFW.*MAA/);
     }
