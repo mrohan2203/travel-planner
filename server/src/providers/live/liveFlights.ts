@@ -56,7 +56,8 @@ export abstract class LiveFlightProvider<Answer> extends MockBookable implements
    * source lists none, the recorded ones are offered at an estimated price.
    */
   private async missingDirect(query: FlightQuery, live: Offer[]): Promise<Offer[]> {
-    if (live.some(isDirect)) return [];
+    // The first flights are followed by the rest, which may have a live direct one.
+    if (query.effort === 'first' || live.some(isDirect)) return [];
     return (await this.fallback.search(query))
       .filter((o) => isDirect(o) && o.timing?.kind === 'recorded')
       .map((o) => ({ ...o, quote: { ...o.quote, note: `${this.name} does not list this direct flight. ${o.quote.note}` } }));

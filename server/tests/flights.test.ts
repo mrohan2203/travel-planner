@@ -239,6 +239,12 @@ describe('Kiwi.com fares', () => {
       expect(mock).toHaveBeenCalledTimes(2);
     });
 
+    it('have no estimates among them, because live direct flights can still come', async () => {
+      answers(reply([viaBoston]));
+      expect((await kiwi().search({ ...query, effort: 'first' })).map((o) => o.quote.kind)).toEqual(['live']);
+      expect((await kiwi().search({ ...query, effort: 'few' })).map((o) => o.quote.kind)).toContain('estimate');
+    });
+
     it('come from every search when nothing is sold on one ticket', async () => {
       vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => new Response(reply((init.body as string).includes('allow_self_transfer') ? [] : [viaBoston]))));
       expect((await kiwi().search({ ...query, effort: 'first' })).some((o) => o.quote.kind === 'live' && o.flights!.length === 2)).toBe(true);
