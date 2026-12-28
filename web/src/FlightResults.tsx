@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cabinOf, CABINS, journeyName } from '../../shared/trip.ts';
 import { partyOf, partyText, peopleIn } from '../../shared/party.ts';
-import { airlinesOf, answersFor, answerTo, arriveLocal, DAY_PARTS, daysLater, departLocal, filterFlights, filtersOn, lowestOf, NO_FILTER, sortFlights, SORTS, stopsOf, type Answer, type DayPart, type FlightFilter, type ListName, type Sort, type TestName } from '../../shared/flightFilter.ts';
+import { airlinesOf, answersFor, answerTo, arriveLocal, carryOver, DAY_PARTS, daysLater, departLocal, filterFlights, filtersOn, lowestOf, NO_FILTER, sortFlights, SORTS, stopsOf, type Answer, type DayPart, type FlightFilter, type ListName, type Sort, type TestName } from '../../shared/flightFilter.ts';
 import type { Bags, FlightDetails, Itinerary, Journey, ListedFlight } from '../../shared/types.ts';
 import { getFlightDetails } from './api.ts';
 import { clockDate, clockTime, formatDuration, formatMoney, QUOTE_LABEL, stopsLabel } from './format.ts';
@@ -70,6 +70,14 @@ export function FlightResults({ itinerary, journey, pickedId, busy, error, track
   const [pages, setPages] = useState(1);
   const [open, setOpen] = useState<ListedFlight | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Another day brings another list. The filters and the order stay.
+  const [listed, setListed] = useState(itinerary.id);
+  if (listed !== itinerary.id) {
+    setListed(itinerary.id);
+    setFilter(carryOver(filter, list));
+    setPages(1);
+    setOpen(null);
+  }
   const change = (next: Partial<FlightFilter>) => { setFilter({ ...filter, ...next }); setPages(1); };
 
   const found = useMemo(() => sortFlights(filterFlights(list, filter), sort), [list, filter, sort]);

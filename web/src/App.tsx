@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
 import { partyOf, partyText } from '../../shared/party.ts';
-import { goesTo, journeyName } from '../../shared/trip.ts';
+import { goesTo, journeyName, tripKey } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
 import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
@@ -10,7 +10,7 @@ import { BookingView } from './BookingView.tsx';
 import { ChecklistView } from './ChecklistView.tsx';
 import { Explore } from './Explore.tsx';
 import { FlightResults, flightInShort, Stepper } from './FlightResults.tsx';
-import { MODE_LABEL } from './format.ts';
+import { clockDate, MODE_LABEL } from './format.ts';
 import { Helper } from './Helper.tsx';
 import { JourneyView } from './JourneyView.tsx';
 import { PriceTracker, watchOf } from './PriceTracker.tsx';
@@ -81,6 +81,17 @@ const flightOf = ({ journeys }: Itinerary, direction: Direction) => {
   return journey?.flightList?.find((f) => f.offerId === flight?.offerId) ?? flight;
 };
 
+/** Stands in for the results while the same page loads another search. */
+function Reloading({ request }: { request: TripRequest }) {
+  const day = (date: string) => clockDate(`${date}T12:00`);
+  return (
+    <section className="reloading" aria-busy="true">
+      <h2 role="status">Loading results for {day(request.departDate)}{request.returnDate && ` to ${day(request.returnDate)}`}…</h2>
+      <div aria-hidden="true">{[0, 1, 2, 3].map((n) => <span key={n} />)}</div>
+    </section>
+  );
+}
+
 /** What the traveller is asked to sign in for, and what happens next. */
 interface Asking {
   start: AccountStep;
@@ -117,6 +128,12 @@ export function App() {
   /** Looking for a place to go instead of planning a trip to one. */
   const [exploring, setExploring] = useState(false);
   const [stage, setStage] = useState<Stage>(REVIEW);
+  /** The trip being planned while another one is on screen. The page stays, and its results load again. */
+  const [replanning, setReplanning] = useState<TripRequest | null>(null);
+  /** The error is about a day picked from the week, so it shows there. */
+  const [dayFailed, setDayFailed] = useState(false);
+  /** True when the next plan should not move the page. */
+  const keepPlace = useRef(false);
   const [watches, setWatches] = useState<PriceWatch[]>([]);
   const [asking, setAsking] = useState<Asking | null>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -189,7 +206,9 @@ export function App() {
   // Bring a new itinerary or booking into view.
   const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}`);
   useEffect(() => {
-    if (!shown) return;
+    const stay = keepPlace.current;
+    keepPlace.current = false;
+    if (!shown || stay) return;
     results.current?.focus({ preventScroll: true });
     results.current?.scrollIntoView({ block: 'start' });
   }, [shown]);
@@ -197,6 +216,7 @@ export function App() {
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
+    setDayFailed(false);
     try {
       await work();
     } catch (e) {
@@ -231,9 +251,22 @@ export function App() {
     setDay(open);
     setUrl(trip.id, open);
   };
-  const plan = (request: TripRequest) => attempt(async () => {
-    setItinerary(null);
-    showItinerary(await planTrip({ ...request, hourValueUsd: hourUsd, cardFeePercent: savedNumber(CARD_KEY, 0) }));
+  /** `inPlace` keeps the traveller where they are: on the list, or on the whole trip. */
+  const plan = (request: TripRequest, inPlace = false) => attempt(async () => {
+    if (itinerary) setReplanning(request);
+    try {
+      const next = await planTrip({ ...request, hourValueUsd: hourUsd, cardFeePercent: savedNumber(CARD_KEY, 0) });
+      const wholeTrip = inPlace && itinerary !== null && !stage.list;
+      keepPlace.current = inPlace && itinerary !== null;
+      showItinerary(next);
+      setFormKey((n) => n + 1);
+      if (wholeTrip) setStage({ done: withLists(next) });
+    } catch (e) {
+      setDayFailed(inPlace && itinerary !== null);
+      throw e;
+    } finally {
+      setReplanning(null);
+    }
   });
   const book = (simulateFailureSegmentId?: string) => attempt(async () => {
     const started = await startBooking({ itineraryId: itinerary!.id, ...(config?.bookingMode === 'simulate' ? { traveler, simulateFailureSegmentId } : {}) });
@@ -250,8 +283,8 @@ export function App() {
     setAccountPage(false);
     setAsked(request);
     setWeekStart(start);
-    setFormKey((n) => n + 1);
-    void plan(request);
+    if (!itinerary) setFormKey((n) => n + 1);
+    void plan(request, start !== undefined);
   };
   /** On to the next list that has not been seen, or to the whole trip. */
   const goOn = (trip: Itinerary, from: Direction) => {
@@ -331,10 +364,10 @@ export function App() {
               <p className="lede">Cabs, trains and flights between two addresses, and where to book each one.</p>
             </>
           )}
-          {!booking && itinerary && <TripSummary request={itinerary.request} editing={editing} onEdit={() => setEditing(!editing)} />}
+          {!booking && itinerary && <TripSummary request={replanning ?? itinerary.request} editing={editing} onEdit={() => setEditing(!editing)} />}
           {config && !booking && !accountPage && (
             <div hidden={Boolean(itinerary) ? !editing : exploring}>
-              <TripForm key={formKey} config={config} initial={itinerary?.request ?? asked} busy={busy} error={itinerary ? null : error} onSubmit={(request) => { setWeekStart(undefined); return plan(request); }} />
+              <TripForm key={formKey} config={config} initial={itinerary?.request ?? asked} busy={busy} error={itinerary && !editing ? null : error} onSubmit={(request) => { setWeekStart(undefined); return plan(request); }} />
             </div>
           )}
           {config && !booking && !accountPage && !itinerary && (exploring
@@ -385,10 +418,10 @@ export function App() {
           <BookingView booking={booking} ticket={ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))} onNewTrip={newTrip} />
         ) : itinerary ? (
           <>
-            {itinerary.avoidedServices.length > 0 && (
+            {!replanning && itinerary.avoidedServices.length > 0 && (
               <p className="notice">This is a new plan without the service that could not be booked. Check the times and fare before you book.</p>
             )}
-            {itinerary.journeys.some((j) => j.segments.some((s) => s.quote.liveFailed)) && (
+            {!replanning && itinerary.journeys.some((j) => j.segments.some((s) => s.quote.liveFailed)) && (
               <p className="notice">
                 Live fares did not load, so these flights and prices are estimates. They may not be on sale that day.
                 {/* Planning again starts afresh, so it is not offered once something is booked. */}
@@ -400,46 +433,51 @@ export function App() {
               <Stepper busy={busy} steps={[
                 ...lists.map((d) => ({
                   key: d, name: itinerary.request.tripType === 'multi-city' ? journeyName(d, itinerary.request) : d === 'return' ? 'Returning flight' : 'Departing flight', current: stage.list === d,
-                  detail: stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
+                  detail: replanning ? undefined : stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
                   onOpen: () => { setError(null); setStage({ ...stage, list: d, back: !stage.list || stage.back }); },
                 })),
                 { key: 'review', name: 'Whole trip', detail: 'Door to door, then book', current: !stage.list, onOpen: () => { setError(null); setStage({ done: lists }); } },
               ]} />
             )}
-            {!itinerary.held && itinerary.weekPrices && <WeekStrip key={`week-${itinerary.id}`} itinerary={itinerary} start={weekStart} busy={busy} onChoose={planOther} />}
-            {choosing ? (
-              <FlightResults
-                key={`${itinerary.id} ${choosing.direction}`} itinerary={itinerary} journey={choosing} busy={busy} error={error?.message ?? null}
-                pickedId={stage.back || stage.done.includes(choosing.direction) ? flightOf(itinerary, choosing.direction)?.offerId : undefined}
-                tracker={config?.accounts && config.liveFlights && choosing.flightList!.some((f) => f.quote.kind === 'live')
-                  && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy} onChange={(on) => void track(on)} />}
-                onPick={(offerId, bags) => void attempt(async () => {
-                  const next = await pickFlight(itinerary.id, choosing.direction, offerId, bags);
-                  setItinerary(next);
-                  goOn(next, choosing.direction);
-                })}
-                onSkip={() => { setError(null); setStage({ done: lists }); }}
-              />
-            ) : <div className="columns">
-              <div>
-                {!itinerary.held && <Explore key={itinerary.id} itinerary={itinerary} busy={busy} value={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onChoose={planOther} />}
-                {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
-                onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
-                onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
-                prices={!config || !itinerary.flightLinks ? undefined : {
-                  links: itinerary.flightLinks, currencies: config.currencies, currency: itinerary.request.currency, checking, travellers: partyText(partyOf(itinerary.request)),
-                  onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
-                  onPrice: (offerId, price) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { price }))),
-                }} />)}</div>
-              <BookingForm
-                key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
-                onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={error} onBook={book}
-                onCosts={(change) => void attempt(async () => {
-                  setItinerary(await changeCosts(itinerary.id, change));
-                  if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));
-                })}
-              />
-            </div>}
+            {!itinerary.held && itinerary.weekPrices && <WeekStrip key={tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} itinerary={itinerary} chosen={(replanning ?? itinerary.request).departDate} start={weekStart} busy={busy} onChoose={planOther} />}
+            {dayFailed && error && <p className="notice" role="alert">That day did not load, so nothing has changed. {error.message}</p>}
+            {replanning && <Reloading request={replanning} />}
+            {/* Hidden and not taken away, so that nothing is lost when the new search fails. */}
+            <div hidden={replanning !== null}>
+              {choosing ? (
+                <FlightResults
+                  key={`${tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} ${choosing.direction}`} itinerary={itinerary} journey={choosing} busy={busy} error={editing || dayFailed ? null : error?.message ?? null}
+                  pickedId={stage.back || stage.done.includes(choosing.direction) ? flightOf(itinerary, choosing.direction)?.offerId : undefined}
+                  tracker={config?.accounts && config.liveFlights && choosing.flightList!.some((f) => f.quote.kind === 'live')
+                    && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy} onChange={(on) => void track(on)} />}
+                  onPick={(offerId, bags) => void attempt(async () => {
+                    const next = await pickFlight(itinerary.id, choosing.direction, offerId, bags);
+                    setItinerary(next);
+                    goOn(next, choosing.direction);
+                  })}
+                  onSkip={() => { setError(null); setStage({ done: lists }); }}
+                />
+              ) : <div className="columns">
+                <div>
+                  {!itinerary.held && <Explore key={itinerary.id} itinerary={itinerary} busy={busy} value={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onChoose={planOther} />}
+                  {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
+                  onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
+                  onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
+                  prices={!config || !itinerary.flightLinks ? undefined : {
+                    links: itinerary.flightLinks, currencies: config.currencies, currency: itinerary.request.currency, checking, travellers: partyText(partyOf(itinerary.request)),
+                    onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
+                    onPrice: (offerId, price) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { price }))),
+                  }} />)}</div>
+                <BookingForm
+                  key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
+                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book}
+                  onCosts={(change) => void attempt(async () => {
+                    setItinerary(await changeCosts(itinerary.id, change));
+                    if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));
+                  })}
+                />
+              </div>}
+            </div>
           </>
         ) : null}
       </main>

@@ -1,7 +1,7 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { answersFor, answerTo, daysLater, filterFlights, filtersOn, lowestOf, NO_FILTER, sortFlights } from '../../shared/flightFilter.ts';
+import { answersFor, answerTo, carryOver, daysLater, filterFlights, filtersOn, lowestOf, NO_FILTER, sortFlights } from '../../shared/flightFilter.ts';
 import { journeyName, legsOf, tripKey } from '../../shared/trip.ts';
 import type { Itinerary, Journey, ListedFlight, Offer } from '../../shared/types.ts';
 import { Accounts } from '../src/account/accounts.ts';
@@ -148,6 +148,12 @@ describe('filters and sorting', () => {
     expect(answersFor(list, filter, 'stops').map((a) => [a.value, a.count, a.from?.amountMinor])).toEqual([['0', 0, undefined], ['1', 2, 400], ['2', 0, undefined]]);
     expect(answerTo(list, NO_FILTER, 'oneTicket')).toMatchObject({ count: 2, from: { amountMinor: 500 } });
     expect(answerTo(list, NO_FILTER, 'checkedBag')).toBeUndefined();
+  });
+
+  it('takes the filters along to another day, without what is not there', () => {
+    const filter = { ...NO_FILTER, stops: ['0', '1'], via: ['HUB'], cabinBag: true, oneTicket: true, maxMin: 500 };
+    expect(carryOver(filter, list)).toEqual(filter);
+    expect(carryOver(filter, [list[1]!])).toEqual({ ...NO_FILTER, stops: ['1'], via: ['HUB'] });
   });
 
   it('never calls an estimate the cheapest while something is on sale', () => {

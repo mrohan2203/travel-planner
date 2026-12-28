@@ -530,6 +530,12 @@ footer { padding-block: 1rem 1.25rem; font-size: 0.9rem; color: var(--ink-soft);
 .flight-row .quote.live, .fares .quote.live { color: var(--good); }
 .more-flights { width: 100%; margin-top: 0.8rem; }
 .no-flights { display: grid; justify-items: start; gap: 0.8rem; padding: 1.5rem; border: 1px solid var(--rule); border-radius: 0.75rem; background: var(--card); }
+.reloading > div { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.reloading span { height: 6rem; border: 1px solid var(--rule); border-radius: 0.75rem; background: var(--card); }
+@media (prefers-reduced-motion: no-preference) {
+  .reloading span { animation: waiting 1.4s ease-in-out infinite alternate; }
+  @keyframes waiting { to { opacity: 0.45; } }
+}
 .all-flights { margin-top: 0.5rem; padding: 0; }
 .flight-panel { width: min(33rem, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
 .flight-panel::backdrop { background: rgb(10 16 30 / 0.55); }

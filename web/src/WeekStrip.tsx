@@ -9,8 +9,11 @@ export const shiftDate = (date: string, days: number) => new Date(Date.parse(`${
 const label = (date: string) => clockDate(`${date}T12:00`);
 
 /** The lowest flight price on seven days. It loads by itself after a plan, and any day can be planned with one press. */
-export function WeekStrip({ itinerary, start, busy, onChoose }: {
-  itinerary: Itinerary; start?: string; busy: boolean;
+export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
+  itinerary: Itinerary;
+  /** The day whose results are on screen, or on their way. */
+  chosen: string;
+  start?: string; busy: boolean;
   /** Also says which seven days are on screen, so that they stay there. */
   onChoose: (request: TripRequest, start: string) => void;
 }) {
@@ -28,9 +31,13 @@ export function WeekStrip({ itinerary, start, busy, onChoose }: {
     setState(found && found.days.some((d) => d.price !== undefined) ? 'ready' : 'failed');
   }, [id]);
   useEffect(() => {
-    void load(start);
+    // Picking a day plans the same trip again, so the prices on screen still hold.
+    if (state !== 'ready' || !week!.days.some((d) => d.departDate === request.departDate && d.returnDate === request.returnDate)) {
+      setWeek(null);
+      void load(start);
+    }
     return () => { latest.current++; };
-    // The start matters only when the strip first shows. After that the arrows move it.
+    // The start matters only when the strip loads by itself. After that the arrows move it.
   }, [load]);
 
   const loading = state === 'loading';
@@ -50,7 +57,7 @@ export function WeekStrip({ itinerary, start, busy, onChoose }: {
       </div>
       <ol className={loading ? 'waiting' : undefined}>
         {days.map((d) => {
-          const own = d.departDate === request.departDate;
+          const own = d.departDate === chosen;
           const { price, returnDate } = d;
           const best = !loading && price != null && price.amountMinor === lowest;
           const shown = loading ? '…' : price ? formatMoney(price) : price === null ? 'No flight' : 'Not checked';

@@ -64,6 +64,15 @@ export const filterFlights = (list: ListedFlight[], filter: FlightFilter) => lis
 export const filtersOn = (filter: FlightFilter): number =>
   (Object.keys(VALUES) as ListName[]).reduce((n, name) => n + filter[name].length, 0) + (Object.keys(TESTS) as TestName[]).filter((name) => filter[name]).length + (filter.maxMin === undefined ? 0 : 1);
 
+/** The filter for a new list of the same trip: what no flight there has is dropped, because it could not be unticked. */
+export function carryOver(filter: FlightFilter, list: ListedFlight[]): FlightFilter {
+  const next = { ...filter };
+  for (const name of Object.keys(VALUES) as ListName[]) next[name] = filter[name].filter((v) => list.some((f) => VALUES[name](f).includes(v)));
+  for (const name of Object.keys(TESTS) as TestName[]) next[name] = filter[name] && list.some(TESTS[name]);
+  if (filter.maxMin !== undefined && !list.some((f) => f.durationMin <= filter.maxMin!)) delete next.maxMin;
+  return next;
+}
+
 const isLive = (f: ListedFlight) => f.quote.kind === 'live';
 const price = (f: ListedFlight) => f.fareInDisplayCurrency.amountMinor;
 /** The flight with the lowest price on sale. An estimate counts only when nothing is on sale. */
