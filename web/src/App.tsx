@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TestCardId } from '../../shared/testCards.ts';
 import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
-import { goesTo, journeyName, tripKey } from '../../shared/trip.ts';
+import { ANY_TIME, goesTo, journeyName, tripKey } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
 import { ApiError, changeCosts, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getMoreFlights, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
@@ -418,7 +418,8 @@ export function App() {
             account={account} config={config!} watches={watches} onWatches={setWatches} onTracked={(request) => planOther(request)} busy={busy} error={error?.message ?? null} onNewTrip={newTrip}
             onOpenTrip={(id) => void attempt(async () => showDay(await getBooking(id), false))}
             onSearch={(search) => {
-              if (!isPast(search)) return planOther(search.request);
+              // A search saved while the form still had a time is planned for the whole day too.
+              if (!isPast(search)) return planOther({ ...search.request, earliestTime: ANY_TIME, arriveBy: undefined });
               newTrip();
               setAsked({ ...search.request, departDate: '', returnDate: undefined, more: search.request.more?.map((leg) => ({ ...leg, departDate: '' })) });
               setFormKey((n) => n + 1);
@@ -487,10 +488,7 @@ export function App() {
               ) : <div className="columns">
                 <div>
                   {!itinerary.held && <Explore key={itinerary.id} itinerary={itinerary} busy={busy} value={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onChoose={planOther} />}
-                  {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
-                  onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
-                  onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
-                  />)}</div>
+                  {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))} />)}</div>
                 <BookingForm
                   key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
                   onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy || searching === 'open'} error={dayFailed ? null : error} onBook={book} onCheckout={canPay ? openCheckout : undefined}

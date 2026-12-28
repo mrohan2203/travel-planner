@@ -343,7 +343,7 @@ export interface TripRequest {
   more?: TripLeg[];
   /** Missing means economy. */
   cabin?: Cabin;
-  /** Earliest local time to leave, HH:mm. Applies to each direction, but not to an outbound journey with `arriveBy`. */
+  /** Earliest local time to leave, HH:mm. `00:00` means any flight of that day. Applies to each direction, but not to an outbound journey with `arriveBy`. */
   earliestTime: string;
   /** Latest time to be at the destination on `departDate`, HH:mm in its local time. */
   arriveBy?: string;

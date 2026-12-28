@@ -1,11 +1,11 @@
 /** Validates a trip request and assembles the full itinerary, one journey per direction. */
 import { randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
-import { askedDay, legDirection, legsOf, MAX_LEGS } from '../../../shared/trip.ts';
+import { ANY_TIME, askedDay, legDirection, legsOf, MAX_LEGS } from '../../../shared/trip.ts';
 import { ONE_ADULT } from '../../../shared/party.ts';
 import type { BagFare, Bags, Direction, FlightDetails, FlightOption, Itinerary, Joiner, Journey, ListedFlight, Money, Offer, Place, Reach, Rival, Segment, Stopovers, TripRequest, WeekPrices } from '../../../shared/types.ts';
 import { airportAt, airportPlace, nearestCity, timeZoneAt } from '../data/world.ts';
-import type { Providers, SearchEffort, TimeWindow } from '../providers/types.ts';
+import type { Providers, SearchEffort } from '../providers/types.ts';
 import type { ModeThresholds, TimingBuffers } from '../rules/thresholds.ts';
 import { distanceKm } from '../util/geo.ts';
 import { convert, sum } from '../util/money.ts';
@@ -13,7 +13,7 @@ import { addMinutes, atLocal, iso, localDate, MINUTE, ms, roundUp } from '../uti
 import { PlanError } from './errors.ts';
 import { buildJourney, chooseFlight, longDate, priceOffer, repeatSwitches, startDate, withFlight, withJourneys, withPick } from './journeys.ts';
 import { joinerRequest, toJoiner } from './joiner.ts';
-import { LegPlanner } from './legs.ts';
+import { LegPlanner, type StartWindow } from './legs.ts';
 import { reach } from './reach.ts';
 import { rivals } from './rivals.ts';
 import { canStopOver, stopovers } from './stopovers.ts';
@@ -22,6 +22,10 @@ import { providersFor } from './party.ts';
 
 const MAX_DAYS_AHEAD = 330;
 const ITINERARY_LIFETIME_MIN = 30;
+/** How long before midnight someone may set out for an early flight of the day they chose. */
+const EARLY_START_MIN = 12 * 60;
+/** When a trip by road or rail starts if no time was asked for. */
+const MORNING = '08:00';
 
 export class TripPlanner {
   private readonly providers: Providers;
@@ -45,16 +49,15 @@ export class TripPlanner {
     const legs = this.legPlanner(request, rates, { avoid: new Set(avoidedServices), backups, known, ...(effort ? { effort } : {}), ...(background ? { background } : {}) });
 
     const soonest = roundUp(this.now() + this.buffers.sameDayNoticeMin * MINUTE, 5);
-    const startOut = Math.max(ms(atLocal(request.departDate, request.earliestTime, origin.timeZone)), soonest);
     const arriveBy = request.arriveBy && atLocal(request.departDate, request.arriveBy, destination.timeZone);
     if (arriveBy && ms(arriveBy) <= soonest) {
       throw new PlanError('INVALID_DATE', 'That arrival time is too soon to reach. Choose a later one.', 'departDate');
     }
     const others = request.tripType === 'multi-city' ? this.laterLegs(legs, request, rates) : undefined;
     // The way back takes as long to look up as the way there, so it does not wait for it.
-    const asPlanned = request.tripType === 'round-trip' && request.returnDate! >= request.departDate ? atLocal(request.returnDate!, request.earliestTime, destination.timeZone) : undefined;
-    const early = asPlanned && this.journey(legs, 'return', destination, origin, { departAfter: asPlanned }, request, rates).catch((error: Error) => error);
-    let outbound = await this.journey(legs, 'outbound', origin, destination, arriveBy ? { departAfter: iso(soonest), arriveBy } : { departAfter: iso(startOut) }, request, rates);
+    const asPlanned = request.tripType === 'round-trip' && request.returnDate! >= request.departDate ? startOn(request, request.returnDate!, destination) : undefined;
+    const early = asPlanned && this.journey(legs, 'return', destination, origin, asPlanned, request, rates).catch((error: Error) => error);
+    let outbound = await this.journey(legs, 'outbound', origin, destination, arriveBy ? { departAfter: iso(soonest), arriveBy } : startOn(request, request.departDate, origin, soonest), request, rates);
     const journeys = [outbound];
 
     if (request.tripType === 'round-trip') {
@@ -70,8 +73,11 @@ export class TripPlanner {
           'returnDate',
         );
       }
-      const departAfter = this.startAfter(request, 'return', destination, outbound);
-      const back = early && ms(departAfter) === ms(asPlanned!) ? await early : await this.journey(legs, 'return', destination, origin, { departAfter }, request, rates);
+      const start = this.startAfter(request, 'return', destination, outbound);
+      // Landing late the evening before leaves every flight of the day in reach, just not the earliest ride to the airport.
+      const planned = early && ms(start.flightFrom ?? start.departAfter) === ms(asPlanned!.flightFrom ?? asPlanned!.departAfter) ? await early : undefined;
+      const back = planned && (planned instanceof Error || ms(planned.departAt) >= ms(start.departAfter)) ? planned
+        : await this.journey(legs, 'return', destination, origin, start, request, rates);
       if (back instanceof Error) throw back;
       journeys.splice(0, 1, outbound, back);
     }
@@ -81,7 +87,7 @@ export class TripPlanner {
         const planned = await plan;
         if (planned instanceof Error) throw planned;
         // It was planned from the morning of its day, and the traveller can still be on the way there then.
-        journeys.push(ms(planned.departAt) >= ms(start) ? planned : await this.journey(legs, direction, from, to, { departAfter: start }, request, rates));
+        journeys.push(ms(planned.departAt) >= ms(start.departAfter) ? planned : await this.journey(legs, direction, from, to, start, request, rates));
       }
     }
 
@@ -122,20 +128,16 @@ export class TripPlanner {
   }
 
   /** The earliest that a journey can start: on its day, and with some time after the one before it. */
-  private startAfter(request: TripRequest, direction: Direction, from: Place, before: Journey): string {
-    return iso(Math.max(
-      ms(atLocal(askedDay(request, direction), request.earliestTime, from.timeZone)),
-      roundUp(ms(before.arriveAt) + this.buffers.minimumStayMin * MINUTE, 5),
-    ));
+  private startAfter(request: TripRequest, direction: Direction, from: Place, before: Journey): StartWindow {
+    return startOn(request, askedDay(request, direction), from, roundUp(ms(before.arriveAt) + this.buffers.minimumStayMin * MINUTE, 5));
   }
 
   /** The journeys of a multi-city trip after the first, all looked up at once because each one takes a while. */
   private laterLegs(legs: LegPlanner, request: TripRequest, rates: Record<string, number>): { direction: Direction; from: Place; to: Place; plan: Promise<Journey | Error> }[] {
     return legsOf(request).slice(1).map((leg, i) => {
       const [direction, from, to] = [legDirection(i + 1), toPlace(leg.origin), toPlace(leg.destination)];
-      const departAfter = atLocal(leg.departDate, request.earliestTime, from.timeZone);
       // A failure waits its turn, so that the first problem of the trip is the one reported.
-      const plan = this.journey(legs, direction, from, to, { departAfter }, request, rates).catch((error: Error) => error);
+      const plan = this.journey(legs, direction, from, to, startOn(request, leg.departDate, from), request, rates).catch((error: Error) => error);
       return { direction, from, to, plan };
     });
   }
@@ -211,8 +213,8 @@ export class TripPlanner {
     const journey = journeys[index]!;
     const { direction, from, to, arriveBy, flightList = [] } = journey;
     const soonest = roundUp(this.now() + this.buffers.sameDayNoticeMin * MINUTE, 5);
-    const window: TimeWindow = arriveBy ? { departAfter: iso(soonest), arriveBy }
-      : { departAfter: index ? this.startAfter(request, direction, from, journeys[index - 1]!) : iso(Math.max(ms(atLocal(request.departDate, request.earliestTime, from.timeZone)), soonest)) };
+    const window: StartWindow = arriveBy ? { departAfter: iso(soonest), arriveBy }
+      : index ? this.startAfter(request, direction, from, journeys[index - 1]!) : startOn(request, request.departDate, from, soonest);
     const flights = [offer, ...flightList.filter((f) => f.offerId !== offer.offerId).map(offerOf)];
     const leg = await this.legPlanner(request, rates, { flights, only: offer.serviceKey }).plan(from, to, window);
     if ('failed' in leg || !leg.segments.some((s) => s.offer.serviceKey === offer.serviceKey)) return undefined;
@@ -354,7 +356,7 @@ export class TripPlanner {
 
   private async journey(
     legs: LegPlanner, direction: Direction, from: Place, to: Place,
-    window: TimeWindow, request: TripRequest, rates: Record<string, number>,
+    window: StartWindow, request: TripRequest, rates: Record<string, number>,
   ): Promise<Journey> {
     const leg = await legs.plan(from, to, window);
     if ('failed' in leg && window.arriveBy) {
@@ -382,6 +384,13 @@ interface PlanOptions extends SearchEffort {
   backups?: boolean;
   /** Flights found a moment ago, which stay on offer whatever this search finds. */
   known?: Offer[];
+}
+
+/** When a journey can start on its day, and not before `soonest`. */
+function startOn({ earliestTime }: TripRequest, date: string, from: Place, soonest = 0): StartWindow {
+  const at = (time: string, minutes = 0) => iso(Math.max(ms(atLocal(date, time, from.timeZone)) + minutes * MINUTE, soonest));
+  if (earliestTime !== ANY_TIME) return { departAfter: at(earliestTime) };
+  return { departAfter: at(ANY_TIME, -EARLY_START_MIN), flightFrom: at(ANY_TIME), groundFrom: at(MORNING) };
 }
 
 /** Adds flights that an earlier search found to what this one did. */

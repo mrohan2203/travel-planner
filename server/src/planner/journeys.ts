@@ -82,6 +82,7 @@ function assemble(
   const departAt = segments[0]!.departAt;
   const arriveAt = segments.at(-1)!.arriveAt;
   const actualDate = localDate(departAt, ends.from.timeZone);
+  const setsOutBefore = requestedDate !== undefined && actualDate < requestedDate;
   return {
     ...ends, departAt, arriveAt,
     durationMin: minutesBetween(departAt, arriveAt),
@@ -89,7 +90,7 @@ function assemble(
     segments,
     lateChecks: lateChecks(segments, ends.arriveBy),
     notices: [
-      ...(!requestedDate || actualDate === requestedDate ? [] : [`Nothing suitable leaves on ${longDate(requestedDate)}, so this journey starts on ${longDate(actualDate)}.`]),
+      ...(!requestedDate || actualDate === requestedDate ? [] : setsOutBefore ? [`Your flight leaves early on ${longDate(requestedDate)}, so you set out on ${longDate(actualDate)}.`] : [`Nothing suitable leaves on ${longDate(requestedDate)}, so this journey starts on ${longDate(actualDate)}.`]),
       ...farAirport(ends.from, segments[0]!.from, 'starts'), ...farAirport(ends.to, segments.at(-1)!.to, 'ends'),
     ],
   };

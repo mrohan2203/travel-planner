@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { MAX_INFANTS, MAX_SEATS, ONE_ADULT, partyOf, partyProblem, seatsOf } from '../../shared/party.ts';
-import { cabinOf, CABINS, MAX_LEGS } from '../../shared/trip.ts';
+import { ANY_TIME, cabinOf, CABINS, MAX_LEGS } from '../../shared/trip.ts';
 import type { AppConfig, Bags, Cabin, GeocodeResult, Travellers, TripRequest, TripType } from '../../shared/types.ts';
 import { AddressField, type AddressFieldHandle } from './AddressField.tsx';
 
@@ -46,9 +46,6 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
   const [tripType, setTripType] = useState<TripType>(initial?.tripType ?? 'one-way');
   const [departDate, setDepartDate] = useState(initial?.departDate ?? '');
   const [returnDate, setReturnDate] = useState(initial?.returnDate ?? '');
-  const [earliestTime, setEarliestTime] = useState(initial?.earliestTime ?? '08:00');
-  const [arriving, setArriving] = useState(Boolean(initial?.arriveBy));
-  const [arriveBy, setArriveBy] = useState(initial?.arriveBy ?? '10:00');
   const [bags, setBags] = useState(() => Math.max(0, BAGS.findIndex(([, b]) => b?.cabin === initial?.bags?.cabin && b?.checked === initial?.bags?.checked)));
   const [party, setParty] = useState(() => (initial ? partyOf(initial) : ONE_ADULT));
   const [cabin, setCabin] = useState<Cabin>(() => cabinOf(initial ?? {}));
@@ -65,8 +62,6 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
   const errors: Record<string, string> = error?.field ? { [error.field]: error.message, ...own } : own;
   const roundTrip = tripType === 'round-trip';
   const multi = tripType === 'multi-city';
-  /** A multi-city trip is planned from the start of each day. */
-  const arrives = arriving && !multi;
 
   /** Drops a field's error as soon as the field changes. */
   const clearing = <T,>(name: string, set: (value: T) => void) => (value: T) => {
@@ -100,9 +95,9 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     offering.current = offered || offeredNext;
     if (!origin) found.origin = offered ? 'Pick the right match.' : 'Enter a start address.';
     if (!destination) found.destination = offeredNext ? 'Pick the right match.' : offered ? 'Then pick the destination.' : 'Enter a destination.';
-    if (!departDate) found.departDate = arrives ? 'Choose the day to be there.' : 'Choose a departure date.';
+    if (!departDate) found.departDate = 'Choose a departure date.';
     if (roundTrip && !returnDate) found.returnDate = 'Choose a return date.';
-    if (roundTrip && returnDate && returnDate < departDate) found.returnDate = `The return date is before the ${arrives ? 'day you arrive' : 'departure date'}.`;
+    if (roundTrip && returnDate && returnDate < departDate) found.returnDate = 'The return date is before the departure date.';
     if (multi) {
       let before = departDate;
       next.forEach((leg, i) => {
@@ -120,7 +115,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     const point = ({ label, lat, lon, countryCode, city }: GeocodeResult) => ({ label, lat, lon, countryCode, city });
     onSubmit({
       origin: point(origin!), destination: point(destination!), tripType, departDate,
-      returnDate: roundTrip ? returnDate : undefined, travellers: party, earliestTime: earliestTime || '08:00', ...(arrives ? { arriveBy: arriveBy || '10:00' } : {}), ...(cabin === 'economy' ? {} : { cabin }),
+      returnDate: roundTrip ? returnDate : undefined, travellers: party, earliestTime: ANY_TIME, ...(cabin === 'economy' ? {} : { cabin }),
       ...(multi ? { more: next.map((leg) => ({ origin: point(leg.origin!), destination: point(leg.destination!), departDate: leg.departDate })) } : {}), ...(BAGS[bags]![1] ? { bags: BAGS[bags]![1] } : {}), currency,
     });
   };
@@ -190,35 +185,11 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
       {multi && next.length < MAX_LEGS - 1 && <button type="button" className="quiet add-leg" onClick={() => setNext([...next, newLeg(next.at(-1)?.destination ?? destination)])}>Add another trip</button>}
 
       <div className="options">
-        {!multi && dateField('departDate', arrives ? 'Be there on' : 'Depart', departDate, setDepartDate, localToday())}
-        {multi ? (
-          <div className="field">
-            <label htmlFor={`${id}-time`}>Leave after</label>
-            <input id={`${id}-time`} type="time" value={earliestTime} onChange={(e) => setEarliestTime(e.target.value)} />
-          </div>
-        ) : <div className="field when">
-          <label htmlFor={`${id}-when`}>Time</label>
-          <div className="when-input">
-            <select id={`${id}-when`} value={arriving ? 'arrive' : 'leave'} onChange={(e) => setArriving(e.target.value === 'arrive')}>
-              <option value="leave">Leave after</option>
-              <option value="arrive">Be there by</option>
-            </select>
-            <input
-              type="time" aria-label={arriving ? 'Be there by, local time at the destination' : 'Leave after'} value={arriving ? arriveBy : earliestTime}
-              onChange={(e) => (arriving ? setArriveBy : setEarliestTime)(e.target.value)}
-            />
-          </div>
-        </div>}
+        {!multi && dateField('departDate', 'Depart', departDate, setDepartDate, localToday())}
         {roundTrip && dateField('returnDate', 'Return', returnDate, setReturnDate, departDate || localToday())}
-        {roundTrip && arriving && (
-          <div className="field">
-            <label htmlFor={`${id}-time`}>Return after</label>
-            <input id={`${id}-time`} type="time" value={earliestTime} onChange={(e) => setEarliestTime(e.target.value)} />
-          </div>
-        )}
         <fieldset className="field travellers" aria-describedby={errors.travellers ? `${id}-travellers-error` : undefined}>
           <legend>Travellers</legend>
-          <div className="when-input">
+          <div className="joined-input">
             {people('adults', 1, MAX_SEATS, 'adult', 'adults')}
             {people('children', 0, MAX_SEATS - 1, 'child', 'children')}
             {people('infants', 0, MAX_INFANTS, 'infant', 'infants')}

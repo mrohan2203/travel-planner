@@ -17,6 +17,14 @@ import { convert, decimalsOf } from '../util/money.ts';
 import { addMinutes, atLocal, iso, localDate, MINUTE, minutesBetween, ms } from '../util/time.ts';
 import { chooseFlights, listFlights } from './flightChoice.ts';
 
+/** When a whole trip can start. */
+export interface StartWindow extends TimeWindow {
+  /** No flight before this, where the ride to the airport may start earlier. */
+  flightFrom?: string;
+  /** When to leave at the earliest on a trip without a flight, so that nobody is sent off in the middle of the night. */
+  groundFrom?: string;
+}
+
 export interface PlannedSegment {
   offer: Offer;
   decision: Decision;
@@ -74,6 +82,8 @@ const USD_PER_SEPARATE_TICKET = 150;
 const MAX_ATTEMPTS = 6;
 /** A missed flight is replaced by one that leaves at least this much later. */
 const BACKUP_AFTER_MIN = 30;
+/** Another way to the airport or station is no use if it gets there this much sooner, such as the last train of the night before. */
+const LONGEST_EXTRA_WAIT_MIN = 120;
 /** Faster than any airliner on a whole flight, so no flight is missed when working back from an arrival time. */
 const FASTEST_FLIGHT_KMH = 950;
 /** With this many flights that arrive in time, the day before is not searched. */
@@ -100,15 +110,16 @@ export class LegPlanner {
     this.ctx = ctx;
   }
 
-  async plan(from: Place, to: Place, window: TimeWindow, scope: LegScope = 'door-to-door'): Promise<LegResult> {
+  async plan(from: Place, to: Place, { groundFrom, ...window }: StartWindow, scope: LegScope = 'door-to-door'): Promise<LegResult> {
     const km = distanceKm(from, to);
     if (scope === 'connector' && km <= SAME_PLACE_KM) return { segments: [] };
 
     const closed = borderClosed(from.countryCode, to.countryCode);
+    const byLand: TimeWindow = { ...(window.arriveBy ? { arriveBy: window.arriveBy } : {}), departAfter: groundFrom ?? window.departAfter };
     const roadKm = closed ? undefined : roadDistanceKm(from, to);
     const noRoad = closed ? `the border between ${countryName(from.countryCode)} and ${countryName(to.countryCode)} is closed to travellers` : 'open water is in the way';
     const overWater = roadKm === undefined && !closed;
-    const ground: GroundQuery | undefined = roadKm === undefined ? undefined : { from, to, roadKm, ...window };
+    const ground: GroundQuery | undefined = roadKm === undefined ? undefined : { from, to, roadKm, ...byLand };
     const hubs = await this.findHubs(from, to, km, scope, overWater);
     const availability = await this.checkAvailability(ground, noRoad, hubs, km);
     const decision = chooseModes({ distanceKm: km, scope, cityName: from.kind !== 'address' || to.kind !== 'address', overWater, availability }, this.ctx.thresholds);
@@ -123,7 +134,7 @@ export class LegPlanner {
         // Ahead of the train only while it is direct. Changing planes takes longer than the rail trip.
         // A hop over water too short for a usual flight is only worth it without a change.
         const nonstop = choice.mode === 'flight' && (choice.ruleId === 'city-names/flight' || km < this.ctx.thresholds.flightMinKm);
-        let { options, listed } = await this.viaHubs(choice.mode, hubs[choice.mode].pairs, from, to, window, why, nonstop);
+        let { options, listed } = await this.viaHubs(choice.mode, hubs[choice.mode].pairs, from, to, choice.mode === 'flight' ? window : byLand, why, nonstop);
         // Nothing useful flies from the small airports nearby, so look further for busier ones.
         if (!options.length && choice.mode === 'flight' && !nonstop) ({ options, listed } = await this.viaHubs('flight', this.busierAirports(from, to), from, to, window, why));
         if (options.length) {
@@ -259,7 +270,7 @@ export class LegPlanner {
     pairs: HubPair[],
     from: Place,
     to: Place,
-    { departAfter, arriveBy: deadline }: TimeWindow,
+    { departAfter, arriveBy: deadline, flightFrom = departAfter }: StartWindow,
     decision: PlannedSegment['decision'],
     nonstop = false,
   ): Promise<{ options: PlannedOption[]; listed?: Offer[] }> {
@@ -289,7 +300,7 @@ export class LegPlanner {
     let candidates: { offer: Offer; pair: HubPair; usd: number; score: number }[] = [];
     const reachable = pairs.flatMap((pair) => {
       const reach = access.get(pair.from.code!);
-      return reach ? [{ pair, ready: addMinutes(reach.at(-1)?.offer.arriveAt ?? departAfter, pair.boardingMin) }] : [];
+      return reach ? [{ pair, ready: later(addMinutes(reach.at(-1)?.offer.arriveAt ?? departAfter, pair.boardingMin), flightFrom) }] : [];
     });
     if (!reachable.length) return { options: [] };
     const soonest = iso(Math.min(...reachable.map((r) => ms(r.ready))));
@@ -320,23 +331,23 @@ export class LegPlanner {
       const arriveBy = addMinutes(offer.departAt, -pair.boardingMin);
       const justInTime = await connect(from, pair.from, { departAfter, arriveBy });
       const toHub = 'segments' in justInTime ? justInTime.segments : access.get(pair.from.code!)!;
-      return [...toHub, { offer, decision }, ...rides];
+      return [...toHub.map(withoutLongWait), { offer, decision }, ...rides];
     };
 
     // Asked for once at most, when nothing found so far leaves after a flight on offer.
     let nextDay: Promise<Offer[]> | undefined;
     const backupFor = async (missed: Offer): Promise<PlannedBackup | undefined> => {
       const after = ms(missed.departAt) + BACKUP_AFTER_MIN * MINUTE;
-      const later = (found: Offer[]) => found
+      const leavingLater = (found: Offer[]) => found
         .filter((o) => o.from.code === missed.from.code && ms(o.departAt) >= after && !this.ctx.avoid.has(o.serviceKey))
         .sort((a, b) => ms(a.arriveAt) - ms(b.arriveAt));
-      let choices = later(offers);
+      let choices = leavingLater(offers);
       // Another day is another search, which the first flights do not wait for.
       if (!choices.length && this.ctx.effort !== 'first') {
         const zone = missed.from.timeZone;
         const tomorrow = localDate(iso(ms(atLocal(localDate(missed.departAt, zone), '12:00', zone)) + 1440 * MINUTE), zone);
         nextDay ??= search(atLocal(tomorrow, '00:00', zone), 'few').catch(() => []);
-        choices = later(await nextDay);
+        choices = leavingLater(await nextDay);
       }
       const offer = choices[0];
       const pair = offer && reachable.find((r) => r.pair.from.code === offer.from.code && r.pair.to.code === offer.to.code)?.pair;
@@ -412,6 +423,13 @@ async function searchBack(
   }
   return [...found.values()];
 }
+
+/** Without the other way to make this hop, where it means hours of waiting. */
+function withoutLongWait({ alternative, ...segment }: PlannedSegment): PlannedSegment {
+  return alternative && minutesBetween(alternative.offer.arriveAt, segment.offer.arriveAt) <= LONGEST_EXTRA_WAIT_MIN ? { ...segment, alternative } : segment;
+}
+
+const later = (a: string, b: string) => (ms(a) < ms(b) ? b : a);
 
 /** The train or flight is picked to follow the segment itself, so a later alternative could miss it. */
 function withoutLaterAlternative({ alternative, ...segment }: PlannedSegment): PlannedSegment {

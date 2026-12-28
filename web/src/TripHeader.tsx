@@ -4,7 +4,7 @@ import { partyOf, partyText } from '../../shared/party.ts';
 import type { Itinerary, TripRequest } from '../../shared/types.ts';
 import { clockDate } from './format.ts';
 import { greatCircle, RAD, useAirports, useLand, type Spot } from './mapMath.ts';
-import { cabinOf, CABINS, goesTo, legsOf } from '../../shared/trip.ts';
+import { ANY_TIME, cabinOf, CABINS, goesTo, legsOf } from '../../shared/trip.ts';
 import { BAGS, TRIP_TYPES } from './TripForm.tsx';
 
 interface Hop { from: Spot; to: Spot; ground?: boolean }
@@ -153,7 +153,7 @@ export function TripSummary({ request: r, editing, onEdit }: { request: TripRequ
   const bags = BAGS.find(([, b]) => b?.cabin === r.bags?.cabin && b?.checked === r.bags?.checked)?.[0];
   const facts = [
     r.more ? legsOf(r).map((leg) => day(leg.departDate)).join(', ') : r.returnDate ? `${day(r.departDate)} to ${day(r.returnDate)}` : day(r.departDate),
-    r.arriveBy ? `Be there by ${clock(r.arriveBy)}` : r.earliestTime && `Leave after ${clock(r.earliestTime)}`,
+    r.arriveBy ? `Be there by ${clock(r.arriveBy)}` : r.earliestTime !== ANY_TIME && `Leave after ${clock(r.earliestTime)}`,
     TRIP_TYPES[r.tripType], partyText(partyOf(r)), cabinOf(r) !== 'economy' && CABINS[cabinOf(r)], bags, r.currency,
   ].filter(Boolean);
   return (

@@ -81,11 +81,13 @@ To see the booking agent work, set `BOOKING_MODE=simulate`. To see it fail, plan
 2. `planner/legs.ts` finds out which modes serve the leg, asks the rules module to rank them, and uses the first with a departure that fits.
 3. For a train or flight it adds a leg at each end, chosen by the same rules. The first one leaves as late as still makes check-in.
 
-A bare city name, such as "Dallas", stands for its airport, so the trip starts or ends there with no cab or transit. A street address, a landmark or a map point gets the ride. For cities with several airports the app compares up to three within 70 km, and each flight shows which it uses. A town with no airport that close uses the nearest one that suits, with a notice. If the airports nearby lead nowhere, busier ones up to 350 km away are tried. Naming an airport, such as "JFK" or "Gatwick Airport", uses that airport alone. Trips from or to a city name of 200 to 500 km take a direct flight if there is one, else a train from station to station. Shorter ones use the table below. The time allowed at the airport still counts, so **Leave after 08:00** means you are at the airport at 08:00.
+A bare city name, such as "Dallas", stands for its airport, so the trip starts or ends there with no cab or transit. A street address, a landmark or a map point gets the ride. For cities with several airports the app compares up to three within 70 km, and each flight shows which it uses. A town with no airport that close uses the nearest one that suits, with a notice. If the airports nearby lead nowhere, busier ones up to 350 km away are tried. Naming an airport, such as "JFK" or "Gatwick Airport", uses that airport alone. Trips from or to a city name of 200 to 500 km take a direct flight if there is one, else a train from station to station. Shorter ones use the table below. The time allowed at the airport still counts.
+
+The form asks for a day and no time, so a search covers every flight of that day (`ANY_TIME` in `shared/trip.ts`, `startOn` in `planner/tripPlanner.ts`). For a flight soon after midnight, the trip starts the evening before and says so. A trip without a flight starts at 08:00 or later. The API, the helper and **How far can I get?** can still set a time to leave after.
 
 If no mode works, the error says why each one was ruled out.
 
-Each flight comes with two or three to choose from (`planner/flightChoice.ts`): the cheapest, the fastest, one on a single airline, and the one with the fewest stops if there is room. All leave on the same day. A flight that wins twice is shown once with both labels, and spare places go to the best flight overall and to flights at other times. The one selected first has the best mix of fare, arrival time, stops and distance to the airports. **Choose** rebuilds the cabs or transit at each end, the waits and the total. On a round trip, a flight that would land too late for the return is left out.
+The planner prepares two or three flights in full (`planner/flightChoice.ts`), for the race, the helper and the week prices: the cheapest, the fastest, one on a single airline, and the one with the fewest stops if there is room. All leave on the same day. A flight that wins twice is shown once with both labels, and spare places go to the best flight overall and to flights at other times. The one selected first has the best mix of fare, arrival time, stops and distance to the airports. On a round trip, a flight that would land too late for the return is left out.
 
 The rules prefer transit for most local hops, so each transit segment also carries a cab for the same hop, up to the cab distance limit. Where the rules pick a cab, the segment says why if transit was not possible, and carries transit when any runs later or nearby, such as the first train of the morning. **Switch to cab** or **Switch to transit** swaps it in and works out the times, waits and total again (`planner/journeys.ts`). Either one gets there in time for the same train or flight, so nothing else moves. A plan made again after a failed booking keeps the switch.
 
@@ -96,8 +98,9 @@ After a search, the app goes through one list per journey and then the whole tri
 - **The list** has every flight found for that day, up to 80 (`listFlights` in `planner/flightChoice.ts`). Kiwi.com answers with at most 15 per search, so this is not every flight on sale. Filters show how many flights each answer leaves and the lowest price (`shared/flightFilter.ts`). An estimate never sorts ahead of a live price by price.
 - **One flight** opens in a panel with its details and its price with more bags (`POST /api/itineraries/:id/flight-details`). Each bag price is one more Kiwi.com search. Seat, change and refund rules are not known, and the panel says so.
 - **Select** plans the rides around that flight (`POST /api/itineraries/:id/pick`). A pick that clashes with the next journey is refused, or the rest is planned again where it can be.
+- **The whole trip** shows only the flight that was picked. The steps at the top lead back to the lists to change it.
 - **Cabins** are asked from the flight source. Estimated fares in the higher cabins are a rough guess.
-- **Multi-city** takes up to four trips. It has no Be there by, 7-day prices or stay on the way.
+- **Multi-city** takes up to four trips. It has no 7-day prices or stay on the way.
 
 ### Tracked prices
 
@@ -105,7 +108,7 @@ After a search, the app goes through one list per journey and then the whole tri
 
 ### Be there by
 
-Choose **Be there by** instead of **Leave after** to give the time you must be at the destination, in its local time. The planner works back from it: the last ride from the airport, the last landing that makes that ride, then flights from the last possible day backwards (`searchBack` in `planner/legs.ts`). The plan opens with the time to leave home. Trips by train or flight aim to be 30 minutes early (`deadlineCushionMin`). On a round trip, only the way out has a set arrival time. Working back can take a few more live searches than leaving after a time.
+The form no longer has this. A request to the API can still carry `arriveBy`, the time to be at the destination in its local time, and **Meet someone there** uses it. The planner works back from it: the last ride from the airport, the last landing that makes that ride, then flights from the last possible day backwards (`searchBack` in `planner/legs.ts`). The plan opens with the time to leave home. Trips by train or flight aim to be 30 minutes early (`deadlineCushionMin`). On a round trip, only the way out has a set arrival time. Working back can take a few more live searches than leaving after a time.
 
 ### If it runs late
 

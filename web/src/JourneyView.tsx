@@ -1,11 +1,10 @@
 import { Fragment, type ReactNode } from 'react';
-import type { Fact, FlightLeg, FlightOption, Itinerary, Journey, Mode, Place, PricedOffer, Segment } from '../../shared/types.ts';
+import type { Fact, FlightLeg, Itinerary, Journey, Mode, Place, PricedOffer, Segment } from '../../shared/types.ts';
 import { FlightGuide } from './FlightGuide.tsx';
-import { wholeTrip } from '../../shared/cost.ts';
 import { journeyName } from '../../shared/trip.ts';
-import { Rights, rightsInShort } from './Rights.tsx';
-import { bestForTime, ChangesAndBorders, LeaveBy, RunsLate, stopWarnings, TIME_WORTH_ON, TimeWorth, type HourValue } from './TripExtras.tsx';
-import { clockDate, clockTime, FLIGHT_LABEL, formatDate, formatDuration, formatKm, formatMoney, formatTime, formatTotal, MODE_LABEL, placeName, QUOTE_LABEL, stopsLabel, TIMING_LABEL, zoneName } from './format.ts';
+import { Rights } from './Rights.tsx';
+import { ChangesAndBorders, LeaveBy, RunsLate, TIME_WORTH_ON, TimeWorth, type HourValue } from './TripExtras.tsx';
+import { clockDate, clockTime, formatDate, formatDuration, formatKm, formatMoney, formatTime, formatTotal, MODE_LABEL, placeName, QUOTE_LABEL, stopsLabel, TIMING_LABEL, zoneName } from './format.ts';
 
 const ICONS: Record<Mode, ReactNode> = {
   walk: <path d="M13 4.5a1 1 0 1 0 0-.01M12.5 8 10 13l3 2.5V20M10.5 13.5 8 20M12.5 8l3 3.5h2.5M12 8 8.5 9.5 8 12.5" />,
@@ -25,17 +24,13 @@ interface Props {
   renderExtra?: (segment: Segment) => ReactNode;
   /** Changes a segment over to its alternative. Left out once the trip is booked. */
   onSwitch?: (segmentId: string) => void;
-  /** Changes the journey over to another flight. Left out once the trip is booked. */
-  onFlight?: (flightOptionId: string) => void;
-  /** Opens the list of every flight found. */
-  onAllFlights?: () => void;
   hourValue?: HourValue;
   /** The whole trip, for the guide to the flight. */
   itinerary: Itinerary;
   busy?: boolean;
 }
 
-export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFlights, hourValue, itinerary, busy }: Props) {
+export function JourneyView({ journey, renderExtra, onSwitch, hourValue, itinerary, busy }: Props) {
   const { segments, from, to } = journey;
   const walking = segments.every((s) => s.mode === 'walk');
   return (
@@ -51,14 +46,12 @@ export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFli
       {journey.notices.map((n) => <p className="notice" key={n}>{n}</p>)}
       <LeaveBy journey={journey} />
       <TimeStrip journey={journey} />
+      {TIME_WORTH_ON && hourValue && journey.flightOptions && <TimeWorth options={journey.flightOptions} value={hourValue} />}
       <ol className="line">
         {segments.map((segment, i) => (
           <SegmentRow
             key={segment.id} segment={segment} previous={segments[i - 1]} first={i === 0} last={i === segments.length - 1}
             extra={renderExtra?.(segment)} onSwitch={onSwitch} busy={busy}
-            choices={segment.mode === 'flight' && onFlight && journey.flightOptions && (
-              <FlightChoices options={journey.flightOptions} selectedId={journey.flightOptionId} onFlight={onFlight} hourValue={hourValue} busy={busy} listed={journey.flightList?.length} onAll={onAllFlights} />
-            )}
           />
         ))}
       </ol>
@@ -146,52 +139,6 @@ function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-/** The flights to choose from, side by side on the figures that differ. */
-function FlightChoices({ options, selectedId, onFlight, hourValue, busy, listed = 0, onAll }: {
-  options: FlightOption[]; selectedId?: string; onFlight: (id: string) => void; hourValue?: HourValue; busy?: boolean;
-  /** How many flights the full list has. */
-  listed?: number; onAll?: () => void;
-}) {
-  const best = TIME_WORTH_ON && hourValue && bestForTime(options, hourValue).id;
-  return (
-    <section className="choices" aria-label="Flights to choose from">
-      {TIME_WORTH_ON && hourValue && <TimeWorth options={options} value={hourValue} />}
-      <ul>
-        {options.map((option) => {
-          const { id, labels, segments } = option;
-          const trip = wholeTrip(segments);
-          const flight = segments.find((s) => s.mode === 'flight')!;
-          const legs = flight.flights ?? [];
-          const airlines = [...new Set(legs.map((leg) => leg.airline))].join(' and ');
-          const selected = id === selectedId;
-          const rights = rightsInShort(flight.rights);
-          const cities = (flight.stops ?? []).flatMap((s) => (s.city ? [`${formatDuration(s.city.minutes)} for ${s.city.name}`] : []));
-          return (
-            <li key={id} className={selected ? 'selected' : undefined}>
-              <p className="choice-labels">{id === best && <span className="best">Best for you</span>}{labels.map((label) => <span key={label}>{FLIGHT_LABEL[label]}</span>)}</p>
-              <Fare offer={flight} />
-              <p className="choice-facts"><b>{formatDuration(flight.durationMin)}</b><b>{stopsLabel(legs)}</b></p>
-              <p className="choice-more">
-                {formatTime(flight.departAt, flight.from)} to {formatTime(flight.arriveAt, flight.to)}
-                {formatDate(flight.arriveAt, flight.to) !== formatDate(flight.departAt, flight.from) && `, ${formatDate(flight.arriveAt, flight.to)}`}
-                <span>{[...legs.map((leg) => leg.from.code), flight.to.code].join(' – ')}</span>
-                <span>{airlines}</span>
-              </p>
-              <p className="choice-warnings">{[...new Set([...(flight.bagsMissing ? ['Bags not included'] : []), ...(flight.stops ?? []).flatMap(stopWarnings)])].map((w) => <span key={w}>{w}</span>)}</p>
-              {(rights || cities.length > 0) && <p className="choice-rights">{cities.map((c) => <span key={c} className="good">{c}</span>)}{rights && <span className={rights.pays ? 'good' : undefined}>{rights.text}</span>}</p>}
-              <p className="choice-trip">Door to door <b>{formatDuration(trip.minutes)}</b> <b>{formatMoney(trip.money)}</b></p>
-              <button type="button" className="switch-mode" aria-disabled={busy || selected} aria-pressed={selected} aria-label={`${selected ? 'Selected' : 'Choose'}: ${airlines}, ${formatTime(flight.departAt, flight.from)}`} onClick={() => { if (!busy && !selected) onFlight(id); }}>
-                {selected ? 'Selected' : 'Choose'}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {onAll && listed > options.length && <button type="button" className="quiet all-flights" disabled={busy} onClick={onAll}>See all {listed} flights</button>}
-    </section>
-  );
-}
-
 /** The other way to make this hop, with its price and a button to change over. */
 function OtherOption({ option, instead, segmentId, onSwitch, busy }: {
   option: PricedOffer; instead: PricedOffer; segmentId: string; onSwitch: (segmentId: string) => void; busy?: boolean;
@@ -225,8 +172,8 @@ function Fare({ offer }: { offer: PricedOffer }) {
   );
 }
 
-function SegmentRow({ segment: s, previous, first, last, extra, choices, onSwitch, busy }: {
-  segment: Segment; previous?: Segment; first: boolean; last: boolean; extra?: ReactNode; choices?: ReactNode;
+function SegmentRow({ segment: s, previous, first, last, extra, onSwitch, busy }: {
+  segment: Segment; previous?: Segment; first: boolean; last: boolean; extra?: ReactNode;
   onSwitch?: (segmentId: string) => void; busy?: boolean;
 }) {
   const departDay = formatDate(s.departAt, s.from);
@@ -247,7 +194,6 @@ function SegmentRow({ segment: s, previous, first, last, extra, choices, onSwitc
             {extra}
           </div>
           <Fare offer={s} />
-          {choices}
           <div className="ride-more">
             {s.flights && <Flights legs={s.flights} />}
             {s.facts && s.facts.length > 0 && <Facts facts={s.facts} />}
@@ -255,7 +201,6 @@ function SegmentRow({ segment: s, previous, first, last, extra, choices, onSwitc
               <summary>Why {MODE_LABEL[s.mode].toLowerCase()}, and where the price is from</summary>
               <ul>
                 <li><b>Choice:</b> {s.decision.reason}</li>
-                {choices && <li><b>Flights offered:</b> Picked from the flights found for that day, not from every airline.</li>}
                 {s.mode !== 'walk' && <li><b>{QUOTE_LABEL[s.quote.kind]}:</b> {s.quote.note}</li>}
                 {s.timing && <li><b>Times:</b> {s.timing.note}</li>}
                 {s.flights?.some((f) => f.aircraft?.basis === 'usual') && <li><b>Aircraft:</b> The type that usually flew this flight in the same season of 2026. The airline can change it.</li>}

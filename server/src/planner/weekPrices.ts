@@ -1,6 +1,6 @@
 /** The lowest flight price on each of seven days, for the route and party of a plan on screen. */
 import type { Itinerary, Journey, Money, WeekPrices } from '../../../shared/types.ts';
-import { askedDay } from '../../../shared/trip.ts';
+import { ANY_TIME, askedDay } from '../../../shared/trip.ts';
 import type { FlightProvider } from '../providers/types.ts';
 import type { TimingBuffers } from '../rules/thresholds.ts';
 import { convert } from '../util/money.ts';
@@ -33,7 +33,7 @@ function legOf({ segments, flightOptions, direction }: Journey, itinerary: Itine
   const [hour, minute] = request.earliestTime.split(':').map(Number) as [number, number];
   const asked = askedDay(request, direction);
   const { flight } = flights[0]!;
-  return { pairs, offset: daysBetween(asked, localDate(flight.departAt, flight.from.timeZone)), notBefore: Math.min(hour * 60 + minute + lead, LAST_MINUTE) };
+  return { pairs, offset: daysBetween(asked, localDate(flight.departAt, flight.from.timeZone)), notBefore: request.earliestTime === ANY_TIME ? 0 : Math.min(hour * 60 + minute + lead, LAST_MINUTE) };
 }
 
 /** False for a multi-city trip, whose days do not move together. False too for a trip without flights, or one planned back from an arrival time, where the day to leave is not the day asked for. */

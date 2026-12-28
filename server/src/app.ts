@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { recheckedOn, usesFoundPrice, wholeTrip } from '../../shared/cost.ts';
 import { TEST_CARD_IDS, TEST_CARDS } from '../../shared/testCards.ts';
 import { partyOf, partyProblem } from '../../shared/party.ts';
-import { MAX_LEGS } from '../../shared/trip.ts';
+import { ANY_TIME, MAX_LEGS } from '../../shared/trip.ts';
 import type { AppConfig, Booking, DayCheck, Direction, Itinerary, TripRequest } from '../../shared/types.ts';
 import { BookingAgent, keyFor, segmentsOf, servicesToAvoid } from './booking/bookingAgent.ts';
 import type { Accounts } from './account/accounts.ts';
@@ -87,7 +87,7 @@ const tripRequest = z.object({
   returnDate: z.string().optional(),
   more: z.array(z.object({ origin: point, destination: point, departDate: z.string() })).max(MAX_LEGS - 1, `Plan at most ${MAX_LEGS} trips at once.`).optional(),
   cabin: z.enum(['economy', 'premium', 'business', 'first']).optional(),
-  earliestTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default('08:00'),
+  earliestTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default(ANY_TIME),
   arriveBy: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   hourValueUsd: z.number().min(0).max(1000).optional(),
   travellers: z.object({ adults: z.number().int().min(1, 'At least one adult has to travel.').max(9), children: z.number().int().min(0).max(8), infants: z.number().int().min(0).max(9) })

@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { recheckedOn, wholeTrip } from '../../../shared/cost.ts';
 import { partyOf, partyProblem, partyText } from '../../../shared/party.ts';
-import { cabinOf, goesTo } from '../../../shared/trip.ts';
+import { ANY_TIME, cabinOf, goesTo } from '../../../shared/trip.ts';
 import type { Booking, Itinerary, Journey, Money, PricedOffer, Segment, TripRequest } from '../../../shared/types.ts';
 import { currentStep, reportSegment } from '../booking/checklist.ts';
 import type { TripStore } from '../booking/store.ts';
@@ -222,7 +222,7 @@ export function describeTrip(trip: Trip) {
     asked_for: {
       from: request.origin.label, to: goesTo(request), type: request.tripType, cabin: cabinOf(request), depart: request.departDate, ...(request.returnDate ? { return: request.returnDate } : {}),
       ...(request.more ? { then: request.more.map((leg) => ({ from: leg.origin.label, to: leg.destination.label, depart: leg.departDate })) } : {}),
-      ...(request.arriveBy ? { arrive_by: request.arriveBy } : { earliest_time: request.earliestTime }), travellers: partyText(partyOf(request)), bags_each: request.bags ?? 'a small bag only',
+      ...(request.arriveBy ? { arrive_by: request.arriveBy } : request.earliestTime === ANY_TIME ? {} : { earliest_time: request.earliestTime }), travellers: partyText(partyOf(request)), bags_each: request.bags ?? 'a small bag only',
     },
     total: amount(itinerary.totalFare), ...steps,
     journeys: itinerary.journeys.map((j) => describeJourney(j)),

@@ -97,28 +97,27 @@ h1 { display: flex; align-items: center; gap: 0.6rem; font-size: 1.05rem; font-w
 
 .field { position: relative; border: 0; margin: 0; padding: 0; min-width: 0; }
 .field label, .field legend { display: block; padding: 0; margin-bottom: 0.35rem; font-size: 0.875rem; font-weight: 500; color: var(--ink-soft); }
-.field > input, .field > select, .address-input, .when-input {
+.field > input, .field > select, .address-input, .joined-input {
   width: 100%; height: 3rem; border: 1px solid var(--edge); border-radius: 0.5rem; background: var(--field);
 }
 .field > input, .field > select { padding: 0 0.75rem; }
 .address-input { display: flex; align-items: center; }
 .address-input input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; padding: 0 0.85rem; text-overflow: ellipsis; outline: none; }
 .address-input input:not([aria-invalid='true']).chosen { font-weight: 500; }
-.address-input:focus-within, .when-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.address-input:focus-within, .joined-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 ::placeholder { color: var(--ink-soft); opacity: 1; }
 .field > [aria-invalid='true'], .address-input:has([aria-invalid='true']) { border-color: var(--bad); }
 .error { margin-top: 0.35rem; font-size: 0.95rem; color: var(--bad); }
 .form-errors { display: grid; gap: 0.2rem; margin-top: -0.4rem; }
 .form-errors .error { margin: 0; }
 .hint { margin-top: 0.35rem; font-size: 0.875rem; color: var(--ink-soft); }
-.options > .when { flex: 1 1 16rem; }
 .options > .bags { flex: 1 1 11.5rem; }
 .options > .travellers { flex: 1 1 19rem; }
-.when-input { display: flex; }
-.when-input > * { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 0.6rem; border: 0; background: none; outline: none; }
-.when-input > select { padding-left: 0.6rem; }
-.when-input > select option { background: var(--card); }
-.when-input > input, .when-input > select + select { border-left: 1px solid var(--rule); }
+.joined-input { display: flex; }
+.joined-input > * { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 0.6rem; border: 0; background: none; outline: none; }
+.joined-input > select { padding-left: 0.6rem; }
+.joined-input > select option { background: var(--card); }
+.joined-input > select + select { border-left: 1px solid var(--rule); }
 
 .primary { min-height: 3rem; padding: 0 1.6rem; background: var(--accent); color: var(--on-accent); font-weight: 600; white-space: nowrap; }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
@@ -205,24 +204,6 @@ h3 span { font-weight: 400; color: var(--ink-soft); }
 .switch-mode { grid-column: 2 / -1; justify-self: start; min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--edge); background: var(--card); font-weight: 500; }
 .switch-mode:hover { border-color: var(--ink); }
 .switch-mode:disabled { opacity: 0.6; cursor: default; }
-.choices { grid-column: 1 / -1; container-type: inline-size; }
-.choices ul { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.6rem; }
-.choices li { display: grid; grid-template-rows: auto auto auto 1fr auto auto auto auto; gap: 0.45rem; align-content: start; padding: 0.85rem; border: 1px solid var(--rule); border-radius: 0.6rem; }
-.choices li > * { grid-area: auto / 1; min-width: 0; }
-.choices li.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.ride .choices .fare { grid-column: 1; display: block; text-align: left; font-size: 1.3rem; line-height: 1.25; }
-.choice-labels { display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; min-height: 1.4rem; font-size: 0.875rem; font-weight: 600; color: var(--accent); }
-.choice-facts { display: flex; flex-wrap: wrap; gap: 0 0.9rem; }
-.choice-more { font-size: 0.9rem; color: var(--ink-soft); }
-.choice-more span { display: block; }
-.choices .selected .switch-mode { opacity: 1; border-color: var(--accent); background: none; color: var(--accent); cursor: default; }
-.choices .switch-mode { justify-self: stretch; padding-inline: 0.5rem; }
-.choices li:not(.selected) [aria-disabled='true'] { opacity: 0.6; cursor: default; }
-@container (max-width: 30rem) {
-  .choices ul { grid-auto-flow: row; }
-  .choices li { grid-template-rows: none; }
-  .choice-labels { min-height: 0; }
-}
 .ride-more { grid-column: 1 / -1; display: grid; gap: 0.8rem; }
 .flights { display: grid; gap: 0.6rem; }
 .flight-leg { padding: 0.9rem 1rem; border: 1px solid var(--rule); border-radius: 0.6rem; }
@@ -253,9 +234,6 @@ main a { color: inherit; }
 .time-worth b { display: inline-block; min-width: 3.5rem; font-variant-numeric: tabular-nums; }
 .time-worth input { width: 100%; min-height: 2.75rem; accent-color: var(--accent); cursor: pointer; }
 .time-worth p { grid-column: 1 / -1; font-size: 0.95rem; }
-.choice-labels .best { color: var(--good); }
-.choice-trip { font-size: 0.9rem; }
-.choice-trip b { display: inline-block; margin-right: 0.5rem; }
 .runs-late { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
 .runs-late > ul { margin-top: 0.4rem; }
 .runs-late > ul li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.55rem 0; border-bottom: 1px solid var(--rule); }
@@ -411,7 +389,7 @@ footer { padding-block: 1rem 1.25rem; font-size: 0.9rem; color: var(--ink-soft);
   .swap { margin: -0.4rem auto; height: 2.75rem; }
   .swap svg { transform: none; }
   .options > .field { flex-basis: 40%; }
-  .options > .when, .options > .travellers, .options > .primary { flex-basis: 100%; }
+  .options > .travellers, .options > .primary { flex-basis: 100%; }
   .best-day li { grid-template-columns: minmax(0, 1fr) auto; }
   .best-day .day-bar { grid-column: 1 / -1; grid-row: 2; }
   .best-day .day-cost { text-align: right; }
@@ -516,7 +494,6 @@ footer { padding-block: 1rem 1.25rem; font-size: 0.9rem; color: var(--ink-soft);
   .reloading span { animation: waiting 1.4s ease-in-out infinite alternate; }
   @keyframes waiting { to { opacity: 0.45; } }
 }
-.all-flights { margin-top: 0.5rem; padding: 0; }
 .flight-panel { width: min(33rem, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
 .flight-panel::backdrop { background: rgb(10 16 30 / 0.55); }
 .panel-body { display: grid; align-content: start; gap: 0.9rem; min-height: 100%; padding: 1.5rem; }
@@ -598,9 +575,6 @@ footer { padding-block: 1rem 1.25rem; font-size: 0.9rem; color: var(--ink-soft);
 .explore button[aria-expanded='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .explore span { font-size: 0.9rem; color: var(--ink-soft); }
 .good { color: var(--good); }
-.choice-rights { font-size: 0.85rem; }
-.choice-rights span { display: block; }
-.choice-rights .good { font-weight: 600; }
 
 .best-day.stop-over li { grid-template-columns: 8.5rem minmax(0, 1fr); padding: 0.7rem 0; }
 .stays { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }

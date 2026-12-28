@@ -16,6 +16,9 @@ export const legsOf = ({ origin, destination, departDate, returnDate, more = [] 
   ...more,
 ];
 
+/** The `earliestTime` of a search for the whole day, which is what the form asks for. */
+export const ANY_TIME = '00:00';
+
 /** The same text for two searches that ask for the same trip. */
 export const tripKey = (r: TripRequest): string => {
   const { tripType, earliestTime, arriveBy, travellers, bags, currency } = r;
