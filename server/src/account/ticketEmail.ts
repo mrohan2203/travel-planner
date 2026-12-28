@@ -2,6 +2,7 @@
 import { partyOf, partyText } from '../../../shared/party.ts';
 import { clockDate, clockTime, formatDate, formatMoney, formatTime, formatTotal, MODE_LABEL, placeName, QUOTE_LABEL } from '../../../shared/format.ts';
 import { toCalendar } from '../../../shared/share.ts';
+import { goesTo, journeyName } from '../../../shared/trip.ts';
 import type { Booking, Journey, Segment, SegmentBooking } from '../../../shared/types.ts';
 import type { Message } from './mailer.ts';
 
@@ -61,7 +62,7 @@ export function ticketEmail(booking: Booking, givenLocale?: string): Omit<Messag
   const unpaid = needed.some((r) => isBooked(r) && !r.paid);
   const simulated = booking.mode !== 'links';
 
-  const title = `${placeName(first.from)} to ${placeName(first.to)}`;
+  const title = `${placeName(first.from)} to ${itinerary.request.more ? goesTo(itinerary.request) : placeName(first.to)}`;
   const dates = itinerary.journeys.length > 1
     ? `${formatDate(first.departAt, first.from, locale)} to ${formatDate(last.arriveAt, last.to, locale)}` : formatDate(first.departAt, first.from, locale);
   const about = `${dates}, ${partyText(partyOf(itinerary.request))}`;
@@ -79,7 +80,7 @@ export function ticketEmail(booking: Booking, givenLocale?: string): Omit<Messag
     ...(simulated || missing === needed.length ? [] : [unpaid ? 'References are as you typed them. Where you typed no price, the total uses the app’s own.' : 'References and prices are as you typed them.']),
     'Times are as planned and local to each place. Check them with each company before you set off.',
   ];
-  const heading = (j: Journey) => (itinerary.journeys.length > 1 ? `${j.direction === 'outbound' ? 'Going' : 'Coming back'}, ${formatDate(j.departAt, j.from, locale)}` : 'Your trip');
+  const heading = (j: Journey) => (itinerary.journeys.length > 1 ? `${itinerary.request.tripType === 'multi-city' ? journeyName(j.direction, itinerary.request) : j.direction === 'outbound' ? 'Going' : 'Coming back'}, ${formatDate(j.departAt, j.from, locale)}` : 'Your trip');
 
   const text = [
     title, about, total, ...warnings, '',

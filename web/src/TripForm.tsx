@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { MAX_INFANTS, MAX_SEATS, ONE_ADULT, partyOf, partyProblem, seatsOf } from '../../shared/party.ts';
-import type { AppConfig, Bags, GeocodeResult, Travellers, TripRequest, TripType } from '../../shared/types.ts';
+import { cabinOf, CABINS, MAX_LEGS } from '../../shared/trip.ts';
+import type { AppConfig, Bags, Cabin, GeocodeResult, Travellers, TripRequest, TripType } from '../../shared/types.ts';
 import { AddressField, type AddressFieldHandle } from './AddressField.tsx';
 
 export interface FieldError {
@@ -20,6 +21,12 @@ interface Props {
 export const BAGS: [name: string, bags: Bags | undefined][] = [
   ['Small bag only', undefined], ['Cabin bag', { cabin: 1, checked: 0 }], ['Cabin and 1 checked', { cabin: 1, checked: 1 }], ['Cabin and 2 checked', { cabin: 1, checked: 2 }],
 ];
+
+export const TRIP_TYPES: Record<TripType, string> = { 'round-trip': 'Round trip', 'one-way': 'One way', 'multi-city': 'Multi-city' };
+
+/** One more journey of a multi-city trip. The key keeps each row's own text when another one is removed. */
+interface NextLeg { key: number; origin: GeocodeResult | null; destination: GeocodeResult | null; departDate: string }
+const samePlace = (a: GeocodeResult | null, b: GeocodeResult | null) => a === b || (a !== null && b !== null && a.lat === b.lat && a.lon === b.lon);
 
 const FIELDS = ['origin', 'destination', 'departDate', 'returnDate', 'travellers'];
 
@@ -44,6 +51,8 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
   const [arriveBy, setArriveBy] = useState(initial?.arriveBy ?? '10:00');
   const [bags, setBags] = useState(() => Math.max(0, BAGS.findIndex(([, b]) => b?.cabin === initial?.bags?.cabin && b?.checked === initial?.bags?.checked)));
   const [party, setParty] = useState(() => (initial ? partyOf(initial) : ONE_ADULT));
+  const [cabin, setCabin] = useState<Cabin>(() => cabinOf(initial ?? {}));
+  const [next, setNext] = useState<NextLeg[]>(() => initial?.more?.map((leg, key) => ({ key, origin: asResult(leg.origin), destination: asResult(leg.destination), departDate: leg.departDate })) ?? []);
   const [currency, setCurrency] = useState(initial?.currency ?? 'USD');
   const [own, setOwn] = useState<Record<string, string>>({});
 
@@ -55,11 +64,32 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
   // A server message shows on its field until the form is checked again.
   const errors: Record<string, string> = error?.field ? { [error.field]: error.message, ...own } : own;
   const roundTrip = tripType === 'round-trip';
+  const multi = tripType === 'multi-city';
+  /** A multi-city trip is planned from the start of each day. */
+  const arrives = arriving && !multi;
 
   /** Drops a field's error as soon as the field changes. */
   const clearing = <T,>(name: string, set: (value: T) => void) => (value: T) => {
     setOwn(({ [name]: _cleared, ...rest }) => rest);
     set(value);
+  };
+
+  const newLeg = (origin: GeocodeResult | null): NextLeg => ({ key: Math.max(-1, ...next.map((leg) => leg.key)) + 1, origin, destination: null, departDate: '' });
+  const chooseType = (type: TripType) => {
+    setTripType(type);
+    if (type === 'multi-city' && !next.length) setNext([newLeg(destination)]);
+  };
+  const changeLeg = (at: number, change: Partial<NextLeg>) => {
+    setOwn(({ [`more.${at}`]: _cleared, ...rest }) => rest);
+    setNext(next.map((leg, i) => {
+      if (i === at) return { ...leg, ...change };
+      // The next trip starts where this one ends, unless someone chose another place.
+      return i === at + 1 && 'destination' in change && (!leg.origin || samePlace(leg.origin, next[at]!.destination)) ? { ...leg, origin: change.destination! } : leg;
+    }));
+  };
+  const chooseDestination = (value: GeocodeResult | null) => {
+    clearing('destination', setDestination)(value);
+    setNext(next.map((leg, i) => (i === 0 && (!leg.origin || samePlace(leg.origin, destination)) ? { ...leg, origin: value } : leg)));
   };
 
   const submit = (e: FormEvent) => {
@@ -70,9 +100,18 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     offering.current = offered || offeredNext;
     if (!origin) found.origin = offered ? 'Pick the right match.' : 'Enter a start address.';
     if (!destination) found.destination = offeredNext ? 'Pick the right match.' : offered ? 'Then pick the destination.' : 'Enter a destination.';
-    if (!departDate) found.departDate = arriving ? 'Choose the day to be there.' : 'Choose a departure date.';
+    if (!departDate) found.departDate = arrives ? 'Choose the day to be there.' : 'Choose a departure date.';
     if (roundTrip && !returnDate) found.returnDate = 'Choose a return date.';
-    if (roundTrip && returnDate && returnDate < departDate) found.returnDate = `The return date is before the ${arriving ? 'day you arrive' : 'departure date'}.`;
+    if (roundTrip && returnDate && returnDate < departDate) found.returnDate = `The return date is before the ${arrives ? 'day you arrive' : 'departure date'}.`;
+    if (multi) {
+      let before = departDate;
+      next.forEach((leg, i) => {
+        const missing = [...(leg.origin ? [] : ['where it starts']), ...(leg.destination ? [] : ['where it goes']), ...(leg.departDate ? [] : ['the date'])];
+        if (missing.length) found[`more.${i}`] = `Choose ${missing.join(' and ')}.${leg.origin && leg.destination ? '' : ' Pick each place from the list that opens.'}`;
+        else if (leg.departDate < before) found[`more.${i}`] = `This trip leaves before trip ${i + 1}.`;
+        before = leg.departDate || before;
+      });
+    }
     const problem = partyProblem(party);
     if (problem) found.travellers = problem;
     setOwn(found);
@@ -81,7 +120,8 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     const point = ({ label, lat, lon, countryCode, city }: GeocodeResult) => ({ label, lat, lon, countryCode, city });
     onSubmit({
       origin: point(origin!), destination: point(destination!), tripType, departDate,
-      returnDate: roundTrip ? returnDate : undefined, travellers: party, earliestTime: earliestTime || '08:00', ...(arriving ? { arriveBy: arriveBy || '10:00' } : {}), ...(BAGS[bags]![1] ? { bags: BAGS[bags]![1] } : {}), currency,
+      returnDate: roundTrip ? returnDate : undefined, travellers: party, earliestTime: earliestTime || '08:00', ...(arrives ? { arriveBy: arriveBy || '10:00' } : {}), ...(cabin === 'economy' ? {} : { cabin }),
+      ...(multi ? { more: next.map((leg) => ({ origin: point(leg.origin!), destination: point(leg.destination!), departDate: leg.departDate })) } : {}), ...(BAGS[bags]![1] ? { bags: BAGS[bags]![1] } : {}), currency,
     });
   };
 
@@ -110,32 +150,53 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
 
   return (
     <form className="trip-form" onSubmit={submit} noValidate aria-label="Plan a trip">
-      <div className="addresses">
+      <fieldset className="trip-type">
+        <legend className="sr-only">Trip</legend>
+        {(Object.keys(TRIP_TYPES) as TripType[]).map((type) => (
+          <label key={type}>
+            <input type="radio" name={`${id}-type`} checked={tripType === type} onChange={() => chooseType(type)} />
+            <span>{TRIP_TYPES[type]}</span>
+          </label>
+        ))}
+      </fieldset>
+      {multi && <h2 className="leg-title">Trip 1</h2>}
+      <div className={multi ? 'addresses leg' : 'addresses'}>
         <AddressField label="From" value={origin} ref={originField} onChange={chooseOrigin} error={errors.origin} />
         <button
           type="button" className="swap" aria-label="Swap start and destination" title="Swap"
           disabled={!origin || !destination}
-          onClick={() => { setOrigin(destination); setDestination(origin); }}
+          onClick={() => { setOrigin(destination); chooseDestination(origin); }}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v15m0 0-3.5-3.5M7 19l3.5-3.5M17 20V5m0 0-3.5 3.5M17 5l3.5 3.5" /></svg>
         </button>
-        <AddressField label="To" value={destination} ref={destinationField} onChange={clearing('destination', setDestination)} error={errors.destination} />
+        <AddressField label="To" value={destination} ref={destinationField} onChange={chooseDestination} error={errors.destination} />
+        {multi && dateField('departDate', 'Depart', departDate, setDepartDate, localToday())}
       </div>
+      {multi && next.map((leg, i) => (
+        <section key={leg.key} aria-label={`Trip ${i + 2}`}>
+          <h2 className="leg-title">Trip {i + 2}{next.length > 1 && <button type="button" className="quiet" aria-label={`Remove trip ${i + 2}`} onClick={() => { setOwn({}); setNext(next.filter((l) => l !== leg)); }}>Remove</button>}</h2>
+          <div className="addresses leg">
+            <AddressField label="From" value={leg.origin} onChange={(origin) => changeLeg(i, { origin })} />
+            <span aria-hidden="true" />
+            <AddressField label="To" value={leg.destination} onChange={(destination) => changeLeg(i, { destination })} />
+            <div className="field">
+              <label htmlFor={`${id}-leg-${leg.key}`}>Depart</label>
+              <input id={`${id}-leg-${leg.key}`} type="date" value={leg.departDate} min={next[i - 1]?.departDate || departDate || localToday()} onChange={(e) => changeLeg(i, { departDate: e.target.value })} />
+            </div>
+          </div>
+          {errors[`more.${i}`] && <p className="error" role="alert">{errors[`more.${i}`]}</p>}
+        </section>
+      ))}
+      {multi && next.length < MAX_LEGS - 1 && <button type="button" className="quiet add-leg" onClick={() => setNext([...next, newLeg(next.at(-1)?.destination ?? destination)])}>Add another trip</button>}
 
       <div className="options">
-        <fieldset className="field trip-type">
-          <legend>Trip</legend>
-          <div className="switch">
-            {(['one-way', 'round-trip'] as const).map((type) => (
-              <label key={type}>
-                <input type="radio" name="trip-type" checked={tripType === type} onChange={() => setTripType(type)} />
-                <span>{type === 'one-way' ? 'One way' : 'Round trip'}</span>
-              </label>
-            ))}
+        {!multi && dateField('departDate', arrives ? 'Be there on' : 'Depart', departDate, setDepartDate, localToday())}
+        {multi ? (
+          <div className="field">
+            <label htmlFor={`${id}-time`}>Leave after</label>
+            <input id={`${id}-time`} type="time" value={earliestTime} onChange={(e) => setEarliestTime(e.target.value)} />
           </div>
-        </fieldset>
-        {dateField('departDate', arriving ? 'Be there on' : 'Depart', departDate, setDepartDate, localToday())}
-        <div className="field when">
+        ) : <div className="field when">
           <label htmlFor={`${id}-when`}>Time</label>
           <div className="when-input">
             <select id={`${id}-when`} value={arriving ? 'arrive' : 'leave'} onChange={(e) => setArriving(e.target.value === 'arrive')}>
@@ -147,7 +208,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
               onChange={(e) => (arriving ? setArriveBy : setEarliestTime)(e.target.value)}
             />
           </div>
-        </div>
+        </div>}
         {roundTrip && dateField('returnDate', 'Return', returnDate, setReturnDate, departDate || localToday())}
         {roundTrip && arriving && (
           <div className="field">
@@ -163,6 +224,12 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
             {people('infants', 0, MAX_INFANTS, 'infant', 'infants')}
           </div>
         </fieldset>
+        <div className="field cabin">
+          <label htmlFor={`${id}-cabin`}>Cabin</label>
+          <select id={`${id}-cabin`} value={cabin} onChange={(e) => setCabin(e.target.value as Cabin)}>
+            {Object.entries(CABINS).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </div>
         <div className="field bags">
           <label htmlFor={`${id}-bags`}>{seatsOf(party) > 1 ? 'Bags for each person' : 'Bags'}</label>
           <select id={`${id}-bags`} value={bags} onChange={(e) => setBags(Number(e.target.value))}>
@@ -187,7 +254,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
           ))}
         </div>
       )}
-      {error && !(error.field && FIELDS.includes(error.field)) && <p className="error form-error" role="alert">{error.message}</p>}
+      {error && !(error.field && (FIELDS.includes(error.field) || (multi && error.field.startsWith('more.')))) && <p className="error form-error" role="alert">{error.message}</p>}
     </form>
   );
 }

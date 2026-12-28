@@ -8,6 +8,7 @@
  * Uber's website, the Google Maps cab search, airlines and Deutsche Bahn publish none for this.
  * Theirs copy the addresses those sites use themselves, so they may change without notice.
  */
+import { CABINS } from '../../../shared/trip.ts';
 import { ONE_ADULT, partyText, peopleIn } from '../../../shared/party.ts';
 import type { BookingLink, FlightLeg, Offer, Place, Travellers } from '../../../shared/types.ts';
 import { kiwiSearch, siteOf } from '../data/airlineSites.ts';
@@ -58,7 +59,7 @@ function toPick(legs: FlightLeg[]): string {
  * Kiwi.com's link does open it, so that comes first when the airline's page would
  * be empty, or when the trip mixes airlines and no single one is sure to sell it.
  */
-function flightLinks({ from, to, departAt, link, flights = [], quote, sellers, soldBy }: Offer, party = ONE_ADULT): BookingLink[] {
+function flightLinks({ from, to, departAt, link, flights = [], quote, sellers, soldBy, cabin }: Offer, party = ONE_ADULT): BookingLink[] {
   const trip = { from: from.code!, fromName: from.label, to: to.code!, date: localClock(departAt, from.timeZone).slice(0, 10), party };
   const several = peopleIn(party) > 1;
   const names = [...new Set(flights.map((leg) => leg.airline))];
@@ -72,20 +73,22 @@ function flightLinks({ from, to, departAt, link, flights = [], quote, sellers, s
   const partners = !mixed || known !== undefined || PARTNER_GROUPS.some((group) => names.every((name) => group.has(name)));
 
   const unsure = quote.kind === 'estimate' ? ' This flight comes from past timetables, so it may not run that day.' : '';
+  // The airline links are only known to work for economy.
+  const seat = cabin && cabin !== 'economy' ? ` Choose ${CABINS[cabin].toLowerCase()} there.` : '';
   const links: BookingLink[] = [];
   if (site && partners) {
     const pick = toPick(flights);
     const opens = !site.trip
       ? `This site cannot be opened with your trip filled in. Search ${trip.from} to ${trip.to}, one way, then pick ${pick}.`
       : site.first ? `Route and date filled in. ${site.first} and pick ${pick}.` : `Lists flights for your route and date. Pick ${pick}.`;
-    links.push({ site: main!.airline, airline: true, url: site.trip?.(trip) ?? site.home, opens: `${opens}${several ? ` ${site.trip && (site.children || peopleIn(party) === party.adults) ? 'Check that it has' : 'Set'} ${partyText(party)}.` : ''}${mixed && !known ? ` It sells ${allOf(names)} together on some trips, not all.` : ''}${unsure}` });
+    links.push({ site: main!.airline, airline: true, url: site.trip?.(trip) ?? site.home, opens: `${opens}${several ? ` ${site.trip && (site.children || peopleIn(party) === party.adults) ? 'Check that it has' : 'Set'} ${partyText(party)}.` : ''}${mixed && !known ? ` It sells ${allOf(names)} together on some trips, not all.` : ''}${seat}${unsure}` });
   }
   if (exact) {
     const kiwi: BookingLink = { site: 'Kiwi.com', url: exact, opens: `Opens this exact trip and date${several ? `, for ${partyText(party)}` : ''}.${mixed ? ` ${allOf(names)} may not sell it as one ticket, and Kiwi.com sells it in one go.` : ''}` };
     if (mixed || !site?.trip) links.unshift(kiwi);
     else links.push(kiwi);
   }
-  if (!links.length) links.push({ site: 'Kiwi.com', url: kiwiSearch(trip), opens: `Lists flights for your route and date. ${several ? `Set ${partyText(party)}. ` : ''}${flights.length ? `Pick ${toPick(flights)}.` : ''}${unsure}` });
+  if (!links.length) links.push({ site: 'Kiwi.com', url: kiwiSearch(trip), opens: `Lists flights for your route and date. ${several ? `Set ${partyText(party)}. ` : ''}${flights.length ? `Pick ${toPick(flights)}.` : ''}${seat}${unsure}` });
   // The site the traveller chose comes first.
   return links.sort((a, b) => Number(b.site === soldBy) - Number(a.site === soldBy));
 }

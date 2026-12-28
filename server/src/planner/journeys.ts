@@ -1,8 +1,9 @@
 /** Puts planned segments together into a journey, and changes it over to another flight or another way to make one hop. */
 import { randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
-import type { BackupFlight, FlightOption, Itinerary, Journey, Offer, Place, PricedOffer, Segment, TripRequest } from '../../../shared/types.ts';
+import type { BackupFlight, Direction, FlightOption, Itinerary, Journey, ListedFlight, Offer, Place, PricedOffer, Segment, TripRequest } from '../../../shared/types.ts';
 import { costOf } from '../../../shared/cost.ts';
+import { askedDay } from '../../../shared/trip.ts';
 import { withFees } from '../booking/fees.ts';
 import { rightsOf } from '../data/passengerRights.ts';
 import { transitHoursAt } from '../data/tariffs.ts';
@@ -22,17 +23,12 @@ type Ends = Pick<Journey, 'direction' | 'from' | 'to' | 'arriveBy'>;
 const endsOf = ({ direction, from, to, arriveBy }: Journey): Ends => ({ direction, from, to, ...(arriveBy ? { arriveBy } : {}) });
 
 /** The day a journey was asked to start. A trip that must arrive by a set time has none. */
-export const startDate = (request: TripRequest, direction: Journey['direction']): string | undefined =>
-  (direction === 'return' ? request.returnDate! : request.arriveBy ? undefined : request.departDate);
+export const startDate = (request: TripRequest, direction: Direction): string | undefined =>
+  (direction === 'outbound' && request.arriveBy ? undefined : askedDay(request, direction));
 
-export function buildJourney(
-  ends: Ends,
-  { segments: planned, flightOptions, backup }: { segments: PlannedSegment[]; flightOptions?: PlannedOption[]; backup?: PlannedBackup },
-  request: TripRequest, rates: Rates,
-): Journey {
-  const { currency, bags, cardFeePercent } = request;
-  const requestedDate = startDate(request, ends.direction);
-  const priced = ({ offer, decision }: { offer: Offer; decision: Segment['decision'] }): PricedOffer => withFees({
+/** An offer with everything the app shows beside it. */
+export function priceOffer(offer: Offer, decision: Segment['decision'], { currency, bags, cardFeePercent }: TripRequest, rates: Rates): PricedOffer {
+  return withFees({
     ...offer,
     durationMin: minutesBetween(offer.departAt, offer.arriveAt),
     fareInDisplayCurrency: convert(offer.fare, currency, rates),
@@ -45,6 +41,16 @@ export function buildJourney(
       transitHours: transitHoursAt(offer.to),
     } : {}),
   }, cardFeePercent);
+}
+
+export function buildJourney(
+  ends: Ends,
+  { segments: planned, flightOptions, listed, backup }: { segments: PlannedSegment[]; flightOptions?: PlannedOption[]; listed?: Offer[]; backup?: PlannedBackup },
+  request: TripRequest, rates: Rates,
+): Journey {
+  const { currency } = request;
+  const requestedDate = startDate(request, ends.direction);
+  const priced = ({ offer, decision }: { offer: Offer; decision: Segment['decision'] }): PricedOffer => priceOffer(offer, decision, request, rates);
   // The flight keeps its ID whichever option is in use, because it is the same part of the trip.
   const flightId = randomUUID();
   const toSegments = (parts: PlannedSegment[]) => parts.map((p): Segment => ({
@@ -55,7 +61,10 @@ export function buildJourney(
     fareInDisplayCurrency: convert(b.offer.fare, currency, rates), quote: b.offer.quote,
   } } : {});
   const options = flightOptions?.map((o): FlightOption => ({ id: randomUUID(), labels: o.labels, segments: toSegments(o.segments), ...toBackup(o.backup) }));
-  const journey = { ...assemble(ends, options?.[0]?.segments ?? toSegments(planned), requestedDate, currency), ...toBackup(backup) };
+  const flightList = listed?.map((offer): ListedFlight => ({
+    ...offer, durationMin: minutesBetween(offer.departAt, offer.arriveAt), fareInDisplayCurrency: convert(offer.fare, currency, rates),
+  }));
+  const journey = { ...assemble(ends, options?.[0]?.segments ?? toSegments(planned), requestedDate, currency), ...(flightList?.length ? { flightList } : {}), ...toBackup(backup) };
   return options ? { ...journey, flightOptions: options, flightOptionId: options[0]!.id } : journey;
 }
 
@@ -114,6 +123,22 @@ export const reassemble = (journey: Journey, request: Itinerary['request']): Jou
   ...journey,
   ...assemble(endsOf(journey), journey.segments, startDate(request, journey.direction), request.currency),
 });
+
+/** Bookings and their copies have no use for the flights that were not picked. */
+export const withoutFlightLists = (itinerary: Itinerary): Itinerary =>
+  ({ ...itinerary, journeys: itinerary.journeys.map(({ flightList: _list, ...journey }) => journey) });
+
+/** Adds a flight that the traveller picked from the list, in place of the last one they picked, and changes the journey over to it. */
+export function withPick(journey: Journey, picked: FlightOption, request: TripRequest): Journey {
+  const flightId = journey.segments.find((s) => s.mode === 'flight')?.id;
+  const option: FlightOption = { ...picked, labels: ['your-pick'], segments: picked.segments.map((s) => (s.mode === 'flight' && flightId ? { ...s, id: flightId } : s)) };
+  const keys = new Set(option.segments.map((s) => s.offerId));
+  // A journey with one flight has no options, so that one becomes the first.
+  const before: FlightOption[] = journey.flightOptions ?? [{ id: randomUUID(), labels: ['good-balance'], segments: journey.segments, ...(journey.backup ? { backup: journey.backup } : {}) }];
+  // The same flight with other bags takes the place of the one on offer.
+  const others = before.filter((o) => !o.labels.includes('your-pick') && !o.segments.some((s) => s.mode === 'flight' && keys.has(s.offerId)));
+  return withFlight({ ...journey, flightOptions: [...others, option] }, option, startDate(request, journey.direction));
+}
 
 export const withJourneys = (itinerary: Itinerary, journeys: Journey[]): Itinerary =>
   ({ ...itinerary, journeys, totalFare: sum(journeys.map((j) => j.totalFare), itinerary.request.currency) });

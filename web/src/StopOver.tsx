@@ -44,7 +44,7 @@ export function StopOver({ itinerary, busy, onChoose }: { itinerary: Itinerary; 
   const stop = found?.stops.find((s) => s.city === picked?.city);
   const stay = stop?.stays.find((s) => s.nights === picked?.nights);
   const place = ({ hub, city, country }: Stopover) => ({ label: `${city}, ${country}`, lat: hub.lat, lon: hub.lon, countryCode: hub.countryCode, city: true });
-  const oneWay = ({ returnDate: _back, ...rest }: TripRequest): TripRequest => ({ ...rest, tripType: 'one-way' });
+  const oneWay = ({ returnDate: _back, more: _more, ...rest }: TripRequest): TripRequest => ({ ...rest, tripType: 'one-way' });
   return (
     <section className="best-day stop-over" aria-label="Stay on the way" aria-busy={!found && !failed}>
       <h2>Stay on the way</h2>

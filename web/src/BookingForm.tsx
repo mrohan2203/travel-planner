@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
+import { journeyPrefix } from '../../shared/trip.ts';
 import { partyOf, partyText } from '../../shared/party.ts';
 import type { Itinerary, Traveler } from '../../shared/types.ts';
 import type { FieldError } from './TripForm.tsx';
@@ -26,7 +27,7 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
   const id = useId();
   const [failing, setFailing] = useState('');
   const bookable = itinerary.journeys.flatMap((j) =>
-    j.segments.filter((s) => s.mode !== 'walk').map((s) => ({ s, name: `${j.direction === 'return' ? 'Return: ' : ''}${MODE_LABEL[s.mode]}, ${s.serviceName}` })),
+    j.segments.filter((s) => s.mode !== 'walk').map((s) => ({ s, name: `${journeyPrefix(j, itinerary.request)}${MODE_LABEL[s.mode]}, ${s.serviceName}` })),
   );
   const site = onOtherSites ? itinerary.firstSite : undefined;
   const submit = (e: FormEvent) => {

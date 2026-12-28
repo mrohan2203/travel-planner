@@ -1,5 +1,5 @@
 /** One search on SerpApi (serpapi.com), which reads Google Flights. Errors never include the URL, because it holds the key. */
-import type { Travellers } from '../../../../shared/types.ts';
+import type { Cabin, Travellers } from '../../../../shared/types.ts';
 export async function askSerpApi<T extends { error?: string }>(params: URLSearchParams, key: string): Promise<T> {
   const url = new URL('https://serpapi.com/search.json');
   url.search = params.toString();
@@ -16,6 +16,9 @@ export async function askSerpApi<T extends { error?: string }>(params: URLSearch
   if (!response.ok || answer.error) throw new Error(`SerpApi answered ${response.status}: ${answer.error ?? 'no details'}`);
   return answer;
 }
+
+/** Google's own numbers for the cabins. */
+export const TRAVEL_CLASS: Record<Cabin, string> = { economy: '1', premium: '2', business: '3', first: '4' };
 
 /** Who is travelling, as SerpApi asks for it. Prices then cover everyone. */
 export const passengers = ({ adults, children, infants }: Travellers): Record<string, string> => ({

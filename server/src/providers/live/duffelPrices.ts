@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { ONE_ADULT, seatsOf } from '../../../../shared/party.ts';
-import type { FlightLeg, Offer, Travellers } from '../../../../shared/types.ts';
+import type { Cabin, FlightLeg, Offer, Travellers } from '../../../../shared/types.ts';
 import { money } from '../../util/money.ts';
 import { iso, MINUTE } from '../../util/time.ts';
 import { sameAirline, type AirlinePrice, type AirlinePriceSource } from './airlinePrices.ts';
@@ -40,9 +40,9 @@ export class DuffelAirlinePrices implements AirlinePriceSource {
     this.token = token;
   }
 
-  async check({ flights = [] }: Offer, party: Travellers = ONE_ADULT, { fresh = false } = {}): Promise<AirlinePrice | undefined> {
+  async check({ flights = [], cabin = 'economy' }: Offer, party: Travellers = ONE_ADULT, { fresh = false } = {}): Promise<AirlinePrice | undefined> {
     if (!flights.length || flights.some((leg) => !leg.number)) throw new Error('A flight number is missing.');
-    const offers = (await this.search(flights, party, fresh)).filter((o) => sameFlights(o, flights) && flights.some((leg) => sameAirline(leg.airline, o.owner.name)));
+    const offers = (await this.search(flights, party, cabin, fresh)).filter((o) => sameFlights(o, flights) && flights.some((leg) => sameAirline(leg.airline, o.owner.name)));
     if (!offers.length) return undefined;
     // A test token answers with made-up prices, which must never be shown as real ones.
     if (offers.some((o) => !o.live_mode)) throw new Error('The Duffel token is a test token, and its prices are not real.');
@@ -55,7 +55,7 @@ export class DuffelAirlinePrices implements AirlinePriceSource {
     };
   }
 
-  private search(flights: FlightLeg[], party: Travellers, fresh: boolean): Promise<DuffelOffer[]> {
+  private search(flights: FlightLeg[], party: Travellers, cabin: Cabin, fresh: boolean): Promise<DuffelOffer[]> {
     for (const [key, { at }] of this.cache) if (Date.now() - at >= CACHE_MS) this.cache.delete(key);
     const data = {
       slices: [{ origin: flights[0]!.from.code, destination: flights.at(-1)!.to.code, departure_date: flights[0]!.departLocal.slice(0, 10) }],
@@ -63,7 +63,7 @@ export class DuffelAirlinePrices implements AirlinePriceSource {
         ...Array.from({ length: party.adults }, () => ({ type: 'adult' })),
         ...Array.from({ length: party.children }, () => ({ age: CHILD_AGE })), ...Array.from({ length: party.infants }, () => ({ age: INFANT_AGE })),
       ],
-      cabin_class: 'economy', max_connections: Math.min(flights.length - 1, 2),
+      cabin_class: cabin === 'premium' ? 'premium_economy' : cabin, max_connections: Math.min(flights.length - 1, 2),
     };
     const key = JSON.stringify(data);
     const hit = this.cache.get(key);

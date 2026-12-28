@@ -47,7 +47,7 @@ export function BestDay({ itinerary, value, busy, onChoose }: { itinerary: Itine
     const passed = Math.max(0, Math.round((Date.parse(today) - Date.parse(shiftDate(request.departDate, -DAYS_EACH_WAY))) / 86_400_000));
     const all = Array.from({ length: 2 * DAYS_EACH_WAY + 1 }, (_, i): Day => {
       const move = i - DAYS_EACH_WAY + Math.min(passed, DAYS_EACH_WAY);
-      return { request: { ...request, departDate: shiftDate(request.departDate, move), ...(request.returnDate ? { returnDate: shiftDate(request.returnDate, move) } : {}) } };
+      return { request: { ...request, departDate: shiftDate(request.departDate, move), ...(request.returnDate ? { returnDate: shiftDate(request.returnDate, move) } : {}), ...(request.more ? { more: request.more.map((leg) => ({ ...leg, departDate: shiftDate(leg.departDate, move) })) } : {}) } };
     });
     const queue = all.filter((d) => d.request.departDate !== request.departDate);
     setDays(all);

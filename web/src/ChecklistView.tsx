@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { recheckedOn } from '../../shared/cost.ts';
+import { journeyPrefix } from '../../shared/trip.ts';
 import { partyOf, partyText } from '../../shared/party.ts';
 import type { Booking, HeldBooking, Money, Segment, SegmentBooking } from '../../shared/types.ts';
 import type { StepReport } from './api.ts';
@@ -248,7 +249,7 @@ function Leftovers({ items, busy, onReport }: { items: HeldBooking[]; busy: bool
 /** Takes the traveller through the bookings one at a time, flights and trains first, each on its provider's own site. */
 export function ChecklistView({ booking, busy, error, currencies, onReport, onCheckPrice, onReplan, onNewTrip, onTripDay, ticket, onDelete }: Props) {
   const [opened, setOpened] = useState(() => openedSteps(booking.id));
-  const segments = new Map(booking.itinerary.journeys.flatMap((j) => j.segments.map((s) => [s.id, { s, direction: j.direction === 'return' ? 'Return: ' : '' }])));
+  const segments = new Map(booking.itinerary.journeys.flatMap((j) => j.segments.map((s) => [s.id, { s, direction: journeyPrefix(j, booking.itinerary.request) }])));
   // The records are in the order to book them.
   const rows = booking.segments
     .map((record) => ({ ...segments.get(record.segmentId)!, record }))

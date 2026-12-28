@@ -24,7 +24,7 @@ export async function rivals(itinerary: Itinerary, { providers, thresholds, buff
     ? { ...thresholds, mediumMaxKm: thresholds.trainLimitKm, cityFlightMinKm: Infinity }
     : { ...thresholds, mediumMaxKm: thresholds.localMaxKm };
   const legs = new LegPlanner({
-    providers: providersFor(providers, request.travellers), travellers: request.travellers, bags: request.bags, thresholds: other, buffers, rates, avoid: new Set(), usdPerHour: request.hourValueUsd, backups: false,
+    providers: providersFor(providers, request.travellers), travellers: request.travellers, cabin: request.cabin, bags: request.bags, thresholds: other, buffers, rates, avoid: new Set(), usdPerHour: request.hourValueUsd, backups: false,
   });
   const leg = await legs.plan(from, to, { departAfter: journey.departAt });
   if ('failed' in leg) return [];

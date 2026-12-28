@@ -2,7 +2,7 @@
  * The contract between the app and the outside world. To plug in a real
  * service, implement one of these interfaces and register it in registry.ts.
  */
-import type { Bags, Money, Offer, Place, Travellers } from '../../../shared/types.ts';
+import type { Bags, Cabin, Money, Offer, Place, Travellers } from '../../../shared/types.ts';
 
 export interface BookingRequest {
   offer: Offer;
@@ -84,6 +84,7 @@ export interface WeekQuery {
   notBefore: number;
   bags?: Bags;
   travellers?: Travellers;
+  cabin?: Cabin;
 }
 
 export interface FlightProvider extends Bookable {
@@ -96,7 +97,9 @@ export interface FlightProvider extends Bookable {
    * source that can price `bags` adds them to the fare and says so in `Offer.bags`.
    * Fares are for all the `travellers` together. `fresh` skips any remembered answer.
    */
-  search(query: { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; fresh?: boolean }): Promise<Offer[]>;
+  search(query: { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean }): Promise<Offer[]>;
+  /** One known flight with other bags in its price. Undefined when the source does not list it with them. */
+  priceWithBags?(flight: Offer, bags: Bags, travellers?: Travellers): Promise<Offer | undefined>;
   /** The lowest fare on each day. Null for a day without flights, and a day is left out when it could not be checked. */
   lowestByDay?(query: WeekQuery): Promise<Record<string, Money | null>>;
   /** The same, with the flight itself. */

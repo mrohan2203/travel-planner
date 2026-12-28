@@ -1,6 +1,7 @@
 /** The day of travel on one screen: what to do next, what runs late, and what that means for the rest. */
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Booking, Journey } from '../../shared/types.ts';
+import { journeyName } from '../../shared/trip.ts';
 import { followJourney, type LiveLeg, type LiveSegment } from '../../shared/tripDay.ts';
 import { formatDate, formatDuration, formatMoney, formatTime, MODE_LABEL, placeName } from './format.ts';
 import { FlightGuide } from './FlightGuide.tsx';
@@ -71,9 +72,9 @@ function DayJourney({ journey, booking, now, busy, onDelay }: { journey: Journey
   const { backup } = journey;
   const missed = live.checks.find((c) => c.kind === 'deadline' && c.spareMin < 0);
   return (
-    <section className="journey trip-day" aria-label={journey.direction === 'outbound' ? 'Outbound journey' : 'Return journey'}>
+    <section className="journey trip-day" aria-label={`${journeyName(journey.direction, booking.itinerary.request)} journey`}>
       <header>
-        <h2>{journey.direction === 'outbound' ? 'Outbound' : 'Return'}</h2>
+        <h2>{journeyName(journey.direction, booking.itinerary.request)}</h2>
         <p className="route">{journey.from.label} to {journey.to.label}</p>
       </header>
       <div className="next-step" role="status">

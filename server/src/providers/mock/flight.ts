@@ -1,4 +1,5 @@
-import type { FlightLeg, Offer, Place, Quote, Timing } from '../../../../shared/types.ts';
+import type { Cabin, FlightLeg, Offer, Place, Quote, Timing } from '../../../../shared/types.ts';
+import { CABINS } from '../../../../shared/trip.ts';
 import { ONE_ADULT, partyText, peopleIn, seatsOf } from '../../../../shared/party.ts';
 import { PARTNER_GROUPS, sellTogether } from '../../data/alliances.ts';
 import { airlineName, airportByCode, allRoutes, routesFrom, scheduledFlights, seasonOf, timeZoneAt, type ScheduledFlight } from '../../data/world.ts';
@@ -192,13 +193,16 @@ const nameOf = (hop: Hop) => (hop.recorded?.number ? `${hop.airline} ${hop.recor
 /** What an infant on a lap adds, as a share of an adult fare. A rough guide, because airlines differ. */
 const INFANT_SHARE = 0.1;
 
+/** How many economy fares a seat further forward costs, as a rough guide. Airlines differ a lot. */
+const CABIN_TIMES: Record<Cabin, number> = { economy: 1, premium: 1.8, business: 3.8, first: 6 };
+
 /** Real airlines, routes and flight times, usual departure times where they were recorded, and estimated fares. */
 export class EstimatedFlightProvider extends MockBookable implements FlightProvider {
   readonly name = 'Estimated flights';
   readonly live = false;
   protected readonly prefix = 'FLT';
 
-  async search({ pairs, departAfter, travellers = ONE_ADULT }: Parameters<FlightProvider['search']>[0]): Promise<Offer[]> {
+  async search({ pairs, departAfter, travellers = ONE_ADULT, cabin = 'economy' }: Parameters<FlightProvider['search']>[0]): Promise<Offer[]> {
     const offersFor = (from: Place, to: Place, routing: Routing): Offer[] => (routing.stops.every(airportByCode)
       ? hopsFrom(routing.airlines[0]!, routing.stops[0]!, routing.stops[1]!, ms(departAfter), 36).flatMap((first) => {
         const hops = connect(first, routing);
@@ -222,6 +226,14 @@ export class EstimatedFlightProvider extends MockBookable implements FlightProvi
       for (const offer of offers) {
         offer.fare = { ...offer.fare, amountMinor: Math.round(offer.fare.amountMinor * seats) };
         offer.quote = { ...offer.quote, note: `${offer.quote.note} ${note}` };
+      }
+    }
+    if (cabin !== 'economy') {
+      for (const offer of offers) {
+        offer.cabin = cabin;
+        offer.fare = { ...offer.fare, amountMinor: Math.round(offer.fare.amountMinor * CABIN_TIMES[cabin]) };
+        offer.quote = { ...offer.quote, note: `${offer.quote.note} ${CABINS[cabin]} is a rough guess, and this flight may not have it.` };
+        offer.facts = offer.facts!.map((f) => (f.label === 'Cabin' ? { ...f, value: CABINS[cabin] } : f));
       }
     }
     return offers.sort((x, y) => ms(x.arriveAt) - ms(y.arriveAt));

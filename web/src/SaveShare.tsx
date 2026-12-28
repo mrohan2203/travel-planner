@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Itinerary, Journey } from '../../shared/types.ts';
+import { journeyName } from '../../shared/trip.ts';
 import { TravelCard } from './TravelCard.tsx';
 import { pickUpMessage, toCalendar } from '../../shared/share.ts';
 
@@ -34,7 +35,7 @@ export function SaveShare({ itinerary, references }: { itinerary: Itinerary; ref
       <button type="button" className="secondary" onClick={save}>Add to calendar</button>
       {itinerary.journeys.map((j) => (
         <button key={j.direction} type="button" className="secondary" onClick={() => void share(j)}>
-          {itinerary.journeys.length === 1 ? 'Copy pick-up message' : j.direction === 'outbound' ? 'Pick-up message, going' : 'Pick-up message, return'}
+          {itinerary.journeys.length === 1 ? 'Copy pick-up message' : itinerary.request.tripType === 'multi-city' ? `Pick-up message, ${journeyName(j.direction, itinerary.request).toLowerCase()}` : j.direction === 'outbound' ? 'Pick-up message, going' : 'Pick-up message, return'}
         </button>
       ))}
       <TravelCard itinerary={itinerary} references={references} />

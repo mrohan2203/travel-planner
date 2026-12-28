@@ -4,7 +4,8 @@
  * stay in the trip store: this only knows which account each one belongs to.
  */
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import type { Money, SavedSearch, TripRequest } from '../../../shared/types.ts';
+import { lastDay, tripKey } from '../../../shared/trip.ts';
+import type { Money, PriceWatch, SavedSearch, TripRequest } from '../../../shared/types.ts';
 import type { Database, Row } from '../database/database.ts';
 
 export interface User {
@@ -23,6 +24,15 @@ export const CODE_MINUTES = 15;
 /** Wrong tries before a code stops working. */
 const CODE_TRIES = 5;
 export const MOST_SEARCHES = 100;
+/** Each one costs several searches a day. */
+export const MOST_WATCHES = 5;
+
+/** A watch with what the daily check needs to know. */
+export interface OpenWatch extends PriceWatch {
+  user: Pick<User, 'id' | 'email' | 'confirmed'>;
+  /** The price in the last email, or the first price. */
+  told: Money;
+}
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 /** One person can type their address in capitals on one day and not on the next. */
@@ -36,6 +46,7 @@ const TABLES = [
   'CREATE TABLE IF NOT EXISTS user_trips (booking_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE)',
   'CREATE INDEX IF NOT EXISTS user_trips_user ON user_trips (user_id)',
   'CREATE TABLE IF NOT EXISTS searches (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, same TEXT NOT NULL, searched INTEGER NOT NULL, last_day TEXT NOT NULL, request TEXT NOT NULL, total TEXT NOT NULL, UNIQUE (user_id, same))',
+  'CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE, same TEXT NOT NULL, checked INTEGER NOT NULL, first_day TEXT NOT NULL, request TEXT NOT NULL, first TEXT NOT NULL, now TEXT NOT NULL, told TEXT NOT NULL, UNIQUE (user_id, same))',
 ];
 
 export class Accounts {
@@ -68,7 +79,7 @@ export class Accounts {
     const trips = await this.tripIds(userId);
     // Each table is named, because not every database server follows the references by itself.
     await this.db.batch([
-      ...['sessions', 'codes', 'searches', 'user_trips'].map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id = ?`, args: [userId] })),
+      ...['sessions', 'codes', 'searches', 'watches', 'user_trips'].map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id = ?`, args: [userId] })),
       { sql: 'DELETE FROM users WHERE id = ?', args: [userId] },
     ]);
     return trips;
@@ -137,12 +148,11 @@ export class Accounts {
 
   /** Searching for the same trip again moves it to the top with its new price. */
   saveSearch(userId: string, request: TripRequest, total: Money): Promise<void> {
-    const { origin: a, destination: b, tripType, departDate, returnDate, earliestTime, arriveBy, travellers, bags, currency } = request;
-    const same = sha256(JSON.stringify([a.lat, a.lon, a.city, b.lat, b.lon, b.city, tripType, departDate, returnDate, earliestTime, arriveBy, travellers, bags, currency]));
+    const same = sha256(tripKey(request));
     return this.db.batch([
       { sql: `INSERT INTO searches (id, user_id, same, searched, last_day, request, total) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (user_id, same) DO UPDATE SET searched = excluded.searched, request = excluded.request, total = excluded.total`,
-      args: [randomUUID(), userId, same, this.now(), returnDate ?? departDate, JSON.stringify(request), JSON.stringify(total)] },
+      args: [randomUUID(), userId, same, this.now(), lastDay(request), JSON.stringify(request), JSON.stringify(total)] },
       { sql: 'DELETE FROM searches WHERE user_id = ? AND id NOT IN (SELECT id FROM searches WHERE user_id = ? ORDER BY searched DESC, rowid DESC LIMIT ?)', args: [userId, userId, MOST_SEARCHES] },
     ]);
   }
@@ -159,11 +169,48 @@ export class Accounts {
     else await this.db.run('DELETE FROM searches WHERE user_id = ? AND id = ?', userId, id);
   }
 
+  async watches(userId: string): Promise<PriceWatch[]> {
+    return (await this.db.all('SELECT * FROM watches WHERE user_id = ? ORDER BY first_day, rowid', userId)).map(toWatch);
+  }
+
+  /** Watching the same trip again changes nothing. False when the account watches as many as it may. */
+  async watch(userId: string, request: TripRequest, price: Money): Promise<boolean> {
+    const [same, text] = [sha256(tripKey(request)), JSON.stringify(price)];
+    // Counted and added in one statement, so that two at once cannot go over the limit.
+    const added = await this.db.run(`INSERT INTO watches (id, user_id, same, checked, first_day, request, first, now, told)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM watches WHERE user_id = ?) < ? ON CONFLICT (user_id, same) DO NOTHING`,
+    randomUUID(), userId, same, this.now(), request.departDate, JSON.stringify(request), text, text, text, userId, MOST_WATCHES);
+    return added > 0 || (await this.db.all('SELECT id FROM watches WHERE user_id = ? AND same = ?', userId, same)).length > 0;
+  }
+
+  async unwatch(userId: string, id: string): Promise<void> {
+    await this.db.run('DELETE FROM watches WHERE user_id = ? AND id = ?', userId, id);
+  }
+
+  /** Watches that were last checked before a time, the longest ago first. With a user, only theirs. */
+  async dueWatches(checkedBefore: number, most: number, userId?: string): Promise<OpenWatch[]> {
+    const rows = await this.db.all(`SELECT watches.*, email, confirmed FROM watches JOIN users ON users.id = user_id
+      WHERE checked < ? AND first_day >= ? AND (? = '' OR user_id = ?) ORDER BY checked LIMIT ?`,
+    checkedBefore, new Date(this.now()).toISOString().slice(0, 10), userId ?? '', userId ?? '', most);
+    return rows.map((r) => ({ ...toWatch(r), told: JSON.parse(r.told as string) as Money, user: { id: r.user_id as string, email: r.email as string, confirmed: r.confirmed === 1 } }));
+  }
+
+  /** Claims a watch for checking. False when another check has just taken it. */
+  async takeWatch({ id, checkedAt }: PriceWatch): Promise<boolean> {
+    return (await this.db.run('UPDATE watches SET checked = ? WHERE id = ? AND checked = ?', this.now(), id, Date.parse(checkedAt))) > 0;
+  }
+
+  async priceWatch(id: string, now: Money, told: Money): Promise<void> {
+    await this.db.run('UPDATE watches SET now = ?, told = ? WHERE id = ?', JSON.stringify(now), JSON.stringify(told), id);
+  }
+
   /** Clears out what has expired, and with a time also the searches for days before it. */
   tidy(endedBefore?: number): Promise<void> {
     return this.db.batch([
       { sql: 'DELETE FROM sessions WHERE expires <= ?', args: [this.now()] },
       { sql: 'DELETE FROM codes WHERE expires <= ?', args: [this.now()] },
+      // A day is kept in hand, because it can still be yesterday where the trip starts.
+      { sql: 'DELETE FROM watches WHERE first_day < ?', args: [new Date(this.now() - 24 * 60 * MINUTE).toISOString().slice(0, 10)] },
       ...(endedBefore === undefined ? [] : [{ sql: 'DELETE FROM searches WHERE last_day < ?', args: [new Date(endedBefore).toISOString().slice(0, 10)] }]),
     ]);
   }
@@ -172,6 +219,11 @@ export class Accounts {
     this.db.close();
   }
 }
+
+const toWatch = (r: Row): PriceWatch => ({
+  id: r.id as string, request: JSON.parse(r.request as string) as TripRequest, first: JSON.parse(r.first as string) as Money, now: JSON.parse(r.now as string) as Money,
+  checkedAt: new Date(r.checked as number).toISOString(),
+});
 
 const toUser = ([row]: Row[]): User | undefined =>
   row && { id: row.id as string, email: row.email as string, confirmed: row.confirmed === 1, passwordHash: row.password as string };

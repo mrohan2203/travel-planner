@@ -10,7 +10,7 @@ import type { Offer, SellerPrice, Travellers } from '../../../../shared/types.ts
 import { money } from '../../util/money.ts';
 import { iso } from '../../util/time.ts';
 import { NOT_OFFERED } from './googleFlights.ts';
-import { askSerpApi, passengers } from './serpApi.ts';
+import { askSerpApi, passengers, TRAVEL_CLASS } from './serpApi.ts';
 
 export type AirlinePrice = Pick<SellerPrice, 'site' | 'fare' | 'quote' | 'includes'>;
 
@@ -48,7 +48,7 @@ export class SerpApiAirlinePrices implements AirlinePriceSource {
     this.key = key;
   }
 
-  async check({ flights = [], fare }: Offer, travellers = ONE_ADULT, { fresh = false } = {}): Promise<AirlinePrice | undefined> {
+  async check({ flights = [], fare, cabin = 'economy' }: Offer, travellers = ONE_ADULT, { fresh = false } = {}): Promise<AirlinePrice | undefined> {
     if (!flights.length || flights.some((leg) => !leg.number)) throw new Error('A flight number is missing.');
     // The same currency as the other price, so that no exchange rate comes between them.
     const currency = NOT_OFFERED.has(fare.currency) ? 'USD' : fare.currency;
@@ -56,7 +56,7 @@ export class SerpApiAirlinePrices implements AirlinePriceSource {
       flight_number: leg.number!.replace(' ', ''), departure_id: leg.from.code, arrival_id: leg.to.code, date: leg.departLocal.slice(0, 10),
     }));
     const answer = await askSerpApi<Answer>(new URLSearchParams({
-      engine: 'google_flights', type: '2', ...passengers(travellers), travel_class: '1', hl: 'en', currency, selected_flights_json: JSON.stringify({ outbound }), ...(fresh ? { no_cache: 'true' } : {}),
+      engine: 'google_flights', type: '2', ...passengers(travellers), travel_class: TRAVEL_CLASS[cabin], hl: 'en', currency, selected_flights_json: JSON.stringify({ outbound }), ...(fresh ? { no_cache: 'true' } : {}),
     }), this.key);
 
     const names = [...new Set(flights.map((leg) => leg.airline))];

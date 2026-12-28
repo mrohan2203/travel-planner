@@ -1,11 +1,14 @@
 /** Signing up, signing in, and what is saved to an account. */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { goesTo } from '../../../shared/trip.ts';
 import type { Account, Booking, SavedTrip } from '../../../shared/types.ts';
 import { tripEnd, type TripStore } from '../booking/store.ts';
 import { Counter, type limiter } from '../limits.ts';
-import { CODE_MINUTES, SESSION_MS, tidyEmail, type Accounts, type CodePurpose, type User } from './accounts.ts';
+import { CODE_MINUTES, MOST_WATCHES, SESSION_MS, tidyEmail, type Accounts, type CodePurpose, type User } from './accounts.ts';
 import type { Mailer } from './mailer.ts';
+import type { TripPlanner } from '../planner/tripPlanner.ts';
+import { checkOnVisit, lowestFlights } from './watches.ts';
 import { hashPassword, passwordMatches } from './passwords.ts';
 import { codeEmail, ticketEmail } from './ticketEmail.ts';
 
@@ -22,6 +25,7 @@ export interface AccountOptions {
   accounts: Accounts;
   mailer?: Mailer;
   store: TripStore;
+  planner: TripPlanner;
   limit: ReturnType<typeof limiter>;
   /** Keeps the server running until this has finished, after the answer has gone out. */
   finishLater(work: Promise<unknown>): void;
@@ -58,13 +62,13 @@ function toSavedTrip(booking: Booking): SavedTrip {
   const first = journeys[0]!;
   const parts = booking.segments.filter((r) => r.status !== 'not_required');
   return {
-    id: booking.id, from: request.origin.label, to: request.destination.label, tripType: request.tripType,
+    id: booking.id, from: request.origin.label, to: goesTo(request), tripType: request.tripType,
     departAt: first.departAt, timeZone: first.from.timeZone, endsAt: new Date(tripEnd(booking)).toISOString(),
     booked: parts.filter(isBooked).length, parts: parts.length, failed: booking.failure !== undefined, total: booking.totalFare,
   };
 }
 
-export function accountRoutes({ accounts, mailer, store, limit, finishLater, fail }: AccountOptions): Router {
+export function accountRoutes({ accounts, mailer, store, planner, limit, finishLater, fail }: AccountOptions): Router {
   const router = Router();
   const slow = limit('account');
   /** Guesses at one account's password, wherever they come from. */
@@ -201,6 +205,30 @@ export function accountRoutes({ accounts, mailer, store, limit, finishLater, fai
   router.delete('/searches/:id', mustSignIn, async (req, res) => {
     await accounts.deleteSearches(signedIn(res)!.id, req.params.id as string);
     res.json({ deleted: true });
+  });
+
+  /** Trips whose price is tracked. */
+  router.get('/watches', mustSignIn, async (_req, res) => void res.json({ watches: await accounts.watches(signedIn(res)!.id) }));
+  router.post('/watches', mustSignIn, async (req, res) => {
+    const { itineraryId } = z.object({ itineraryId: z.string().max(60) }).parse(req.body);
+    const itinerary = await store.itinerary(itineraryId);
+    if (!itinerary) return fail(res, 410, 'ITINERARY_EXPIRED', 'These fares have expired. Plan the trip again.');
+    const price = lowestFlights(itinerary);
+    if (!price) return fail(res, 409, 'NO_LIVE_PRICE', 'There is no live flight price to track for this trip.');
+    const user = signedIn(res)!;
+    if (!await accounts.watch(user.id, itinerary.request, price)) return fail(res, 409, 'TOO_MANY', `You track ${MOST_WATCHES} trips already. Stop one in My trips first.`);
+    res.status(201).json({ watches: await accounts.watches(user.id) });
+  });
+  /** Looks up the prices that were not looked up lately. */
+  router.post('/watches/check', limit('price'), mustSignIn, async (_req, res) => {
+    const user = signedIn(res)!;
+    await checkOnVisit({ accounts, planner, ...(mailer?.kind === 'smtp' ? { mailer } : {}) }, user.id);
+    res.json({ watches: await accounts.watches(user.id) });
+  });
+  router.delete('/watches/:id', mustSignIn, async (req, res) => {
+    const user = signedIn(res)!;
+    await accounts.unwatch(user.id, req.params.id as string);
+    res.json({ watches: await accounts.watches(user.id) });
   });
   return router;
 }

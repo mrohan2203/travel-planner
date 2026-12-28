@@ -33,4 +33,6 @@ json(`${out}/config.json`, {
     { src: '/api(?:/.*)?', dest: '/api' },
     { handle: 'filesystem' },
   ],
+  // Tracked flight prices, once a day. Vercel sends CRON_SECRET along, and without that setting nothing answers there.
+  crons: [{ path: '/api/cron/prices', schedule: '0 9 * * *' }],
 });

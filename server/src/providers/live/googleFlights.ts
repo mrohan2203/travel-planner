@@ -11,7 +11,7 @@ import { iso, minutesBetween } from '../../util/time.ts';
 import type { MockOptions } from '../mock/support.ts';
 import type { FlightProvider } from '../types.ts';
 import { flownKm, LiveFlightProvider, localToUtc, recordedFacts, type FlightQuery } from './liveFlights.ts';
-import { askSerpApi, passengers } from './serpApi.ts';
+import { askSerpApi, passengers, TRAVEL_CLASS } from './serpApi.ts';
 
 interface Stop {
   id: string;
@@ -46,13 +46,13 @@ export class GoogleFlightsProvider extends LiveFlightProvider<Answer> {
     this.key = key;
   }
 
-  protected async searchDate({ pairs, travellers = ONE_ADULT, fresh }: FlightQuery, date: string): Promise<Offer[]> {
+  protected async searchDate({ pairs, travellers = ONE_ADULT, cabin = 'economy', fresh }: FlightQuery, date: string): Promise<Offer[]> {
     const origin = pairs[0]!.from;
     const codes = (places: { code?: string }[]) => [...new Set(places.map((p) => p.code!))].sort().join(',');
     const local = currencyOf(origin.countryCode);
     const currency = NOT_OFFERED.has(local) ? 'USD' : local;
     const params = new URLSearchParams({
-      engine: 'google_flights', type: '2', ...passengers(travellers), travel_class: '1', hl: 'en', currency,
+      engine: 'google_flights', type: '2', ...passengers(travellers), travel_class: TRAVEL_CLASS[cabin], hl: 'en', currency,
       departure_id: codes(pairs.map((p) => p.from)),
       arrival_id: codes(pairs.map((p) => p.to)),
       outbound_date: date,
@@ -61,7 +61,8 @@ export class GoogleFlightsProvider extends LiveFlightProvider<Answer> {
     const link = answer.search_metadata?.google_flights_url;
     return [...(answer.best_flights ?? []), ...(answer.other_flights ?? [])]
       .map((found) => this.toOffer(found, pairs, currency, link))
-      .filter((offer): offer is Offer => offer !== undefined);
+      .filter((offer): offer is Offer => offer !== undefined)
+      .map((offer) => (cabin === 'economy' ? offer : { ...offer, cabin }));
   }
 
   private toOffer(found: Itinerary, pairs: FlightQuery['pairs'], currency: string, link?: string): Offer | undefined {

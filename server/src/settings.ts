@@ -46,6 +46,7 @@ export function appFrom(env: Env, hosting: Hosting) {
     bookingMode: bookingModeFrom(env),
     uberClientId: env.UBER_CLIENT_ID?.trim() || undefined,
     failures,
+    cronSecret: env.CRON_SECRET?.trim() || undefined,
     assistant: createAssistant(env),
     limitRequests: env.REQUEST_LIMITS !== 'off',
     ...hosting,

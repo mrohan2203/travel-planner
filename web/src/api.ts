@@ -1,5 +1,5 @@
 import type { AirportSpots } from '../../shared/flightPath.ts';
-import type { Account, AppConfig, AssistantAnswer, Booking, DayCheck, GeocodeResult, Itinerary, Joiner, Reach, Rival, SavedSearch, SavedTrip, SegmentReport, Stopovers, Traveler, TripRequest, WeekPrices } from '../../shared/types.ts';
+import type { Account, AppConfig, AssistantAnswer, Booking, DayCheck, Direction, FlightDetails, Bags, GeocodeResult, Itinerary, Joiner, PriceWatch, Reach, Rival, SavedSearch, SavedTrip, SegmentReport, Stopovers, Traveler, TripRequest, WeekPrices } from '../../shared/types.ts';
 
 /** What the traveller says about a step. `paid` is typed in whole units, such as 548.20. */
 export type StepReport = Omit<SegmentReport, 'paid'> & { paid?: { amount: number; currency: string } };
@@ -69,6 +69,12 @@ export const switchSegment = (itineraryId: string, segmentId: string) =>
 /** Changes a journey over to another of the flights offered. */
 export const chooseFlight = (itineraryId: string, flightOptionId: string) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/switch`, { body: { flightOptionId } });
+/** One flight of the full list, with its price for more bags. */
+export const getFlightDetails = (itineraryId: string, direction: Direction, offerId: string) =>
+  call<FlightDetails>(`/itineraries/${encodeURIComponent(itineraryId)}/flight-details`, { body: { direction, offerId } });
+/** Builds the journey around any flight of the full list. */
+export const pickFlight = (itineraryId: string, direction: Direction, offerId: string, bags?: Bags) =>
+  call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/pick`, { body: { direction, offerId, bags } });
 /** Picks the site to book a flight on, or records the price seen on the airline's site. */
 export const changeFlight = (itineraryId: string, offerId: string, change: { site: string } | { price: { amount: number; currency: string } | null }) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/flights/${encodeURIComponent(offerId)}`, { body: change });
@@ -101,5 +107,12 @@ export const keepTrip = (bookingId: string) => call<Booking>('/account/trips', {
 export const getSearches = () => call<{ searches: SavedSearch[] }>('/account/searches').then((r) => r.searches);
 /** One search, or all of them. */
 export const deleteSearch = (id?: string) => call<unknown>(`/account/searches${id ? `/${encodeURIComponent(id)}` : ''}`, { method: 'DELETE' });
+const watchCall = (path = '', options: { body?: unknown; method?: 'DELETE' } = {}) => call<{ watches: PriceWatch[] }>(`/account/watches${path}`, options).then((r) => r.watches);
+/** Trips whose price is tracked. */
+export const getWatches = () => watchCall();
+export const trackPrice = (itineraryId: string) => watchCall('', { body: { itineraryId } });
+export const stopTracking = (id: string) => watchCall(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
+/** Looks up tracked prices that are a few hours old. */
+export const checkWatches = () => watchCall('/check', { body: {} });
 /** Emails the trip to the account's address. */
 export const emailTicket = (bookingId: string) => call<{ sentTo: string }>(`/bookings/${encodeURIComponent(bookingId)}/email`, { body: { locale: navigator.language } }).then((r) => r.sentTo);

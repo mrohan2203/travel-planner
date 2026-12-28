@@ -1,5 +1,6 @@
 /** The lowest flight price on each of seven days, for the route and party of a plan on screen. */
 import type { Itinerary, Journey, Money, WeekPrices } from '../../../shared/types.ts';
+import { askedDay } from '../../../shared/trip.ts';
 import type { FlightProvider } from '../providers/types.ts';
 import type { TimingBuffers } from '../rules/thresholds.ts';
 import { convert } from '../util/money.ts';
@@ -30,14 +31,14 @@ function legOf({ segments, flightOptions, direction }: Journey, itinerary: Itine
   // The ride to the airport is timed to the flight, so it and check-in are all that comes first.
   const lead = Math.min(...flights.map(({ flight, first }) => (first === flight ? checkInMinutes(flight.from, flight.to, buffers) : minutesBetween(first.departAt, flight.departAt))));
   const [hour, minute] = request.earliestTime.split(':').map(Number) as [number, number];
-  const asked = direction === 'outbound' ? request.departDate : request.returnDate!;
+  const asked = askedDay(request, direction);
   const { flight } = flights[0]!;
   return { pairs, offset: daysBetween(asked, localDate(flight.departAt, flight.from.timeZone)), notBefore: Math.min(hour * 60 + minute + lead, LAST_MINUTE) };
 }
 
-/** False for a trip without flights, or one planned back from an arrival time, where the day to leave is not the day asked for. */
+/** False for a multi-city trip, whose days do not move together. False too for a trip without flights, or one planned back from an arrival time, where the day to leave is not the day asked for. */
 export const canCompareWeek = ({ request, journeys }: Itinerary, flights: FlightProvider): boolean =>
-  flights.lowestByDay !== undefined && !request.arriveBy && journeys.every((j) => j.segments.some((s) => s.mode === 'flight'));
+  flights.lowestByDay !== undefined && !request.arriveBy && request.tripType !== 'multi-city' && journeys.every((j) => j.segments.some((s) => s.mode === 'flight'));
 
 /** `start` is the first of the seven days. Without it, the day of the trip is in the middle. A round trip moves as a whole. */
 export async function weekPrices(itinerary: Itinerary, flights: FlightProvider, buffers: TimingBuffers, { start, today, last }: { start?: string; today: string; last: string }): Promise<WeekPrices | undefined> {
@@ -49,12 +50,12 @@ export async function weekPrices(itinerary: Itinerary, flights: FlightProvider, 
   const first = wanted < today ? today : wanted > latest ? latest : wanted;
   const dates = Array.from({ length: DAYS }, (_, i) => shift(first, i));
   const stay = request.returnDate ? daysBetween(request.departDate, request.returnDate) : 0;
-  const { bags, travellers, currency } = request;
+  const { bags, travellers, cabin, currency } = request;
 
   const legs = await Promise.all(itinerary.journeys.map(async (journey) => {
     const { pairs, offset, notBefore } = legOf(journey, itinerary, buffers)!;
     const move = offset + (journey.direction === 'return' ? stay : 0);
-    const lowest = await flights.lowestByDay!({ pairs, dates: dates.map((d) => shift(d, move)), notBefore, ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}) });
+    const lowest = await flights.lowestByDay!({ pairs, dates: dates.map((d) => shift(d, move)), notBefore, ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}), ...(cabin ? { cabin } : {}) });
     // The search for the day can miss a flight that the plan on screen already offers.
     for (const { segments } of journey.flightOptions ?? [journey]) {
       const flight = segments.find((s) => s.mode === 'flight');

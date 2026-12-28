@@ -31,18 +31,33 @@ const opensOnAirline = (c: FlightCandidate) => airlines(c) === 1 && siteOf(c.off
 const riskyChange = ({ offer }: FlightCandidate) =>
   (offer.flights ?? []).some((leg, i) => separateAt(offer, i) && (leg.layoverMin ?? Infinity) < LATE_LIMITS.separateTicketsChangeMin);
 
+/** More than this in one list helps nobody, and every plan is saved with it. */
+const MOST_LISTED = 80;
+
+/** Changes that are too short are only worth it when there is nothing else. */
+function safest<T extends FlightCandidate>(all: T[]): T[] {
+  const safe = all.filter((c) => !riskyChange(c));
+  return safe.length ? safe : all;
+}
+
+const dayOf = ({ offer }: FlightCandidate) => localDate(offer.departAt, offer.from.timeZone);
+
+/** Every flight worth showing on the day of the best one, sorted by score like the flights that come in. */
+export function listFlights<T extends FlightCandidate>(all: T[]): T[] {
+  const ranked = safest(all);
+  return withoutRepeats(ranked).filter((c) => dayOf(c) === dayOf(ranked[0]!)).slice(0, MOST_LISTED);
+}
+
 /**
  * Takes flights sorted by score and returns the picks, best score first. A
  * flight that wins on several counts comes once, with all its labels. Spare
  * places go to the best flight overall, then to others at other times of day.
  */
 export function chooseFlights<T extends FlightCandidate>(all: T[]): FlightPick<T>[] {
-  const safe = all.filter((c) => !riskyChange(c));
-  const ranked = safe.length ? safe : all;
+  const ranked = safest(all);
   const best = ranked[0];
   if (!best) return [];
-  const day = ({ offer }: T) => localDate(offer.departAt, offer.from.timeZone);
-  const sameDay = withoutRepeats(ranked).filter((c) => day(c) === day(best));
+  const sameDay = withoutRepeats(ranked).filter((c) => dayOf(c) === dayOf(best));
   const longest = 2 * Math.min(...sameDay.map(minutes)) + MAX_EXTRA_MIN;
   const flights = sameDay.filter((c) => (c.offer.quote.kind === 'live' || minutes(c) <= longest) && !sameDay.some((other) => beats(other, c)));
 

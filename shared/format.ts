@@ -32,7 +32,7 @@ export const stopsLabel = (flights: FlightLeg[]) =>
   flights.length === 1 ? 'non-stop' : `${flights.length - 1} ${flights.length === 2 ? 'stop' : 'stops'}`;
 
 export const FLIGHT_LABEL: Record<FlightLabel, string> = {
-  cheapest: 'Cheapest', fastest: 'Fastest', 'fewest-stops': 'Fewest stops', 'one-airline': 'One airline', 'good-balance': 'Good balance', 'leaves-earlier': 'Leaves earlier', 'leaves-later': 'Leaves later',
+  cheapest: 'Cheapest', fastest: 'Fastest', 'fewest-stops': 'Fewest stops', 'one-airline': 'One airline', 'good-balance': 'Good balance', 'leaves-earlier': 'Leaves earlier', 'leaves-later': 'Leaves later', 'your-pick': 'Your pick',
 };
 
 export const zoneName = (iso: string, place: Place) =>

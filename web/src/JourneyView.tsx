@@ -3,6 +3,7 @@ import type { Fact, FlightLeg, FlightOption, Itinerary, Journey, Mode, Place, Pr
 import { AirlineLine, FlightPrices, type FlightPriceActions } from './FlightPrices.tsx';
 import { FlightGuide } from './FlightGuide.tsx';
 import { wholeTrip } from '../../shared/cost.ts';
+import { journeyName } from '../../shared/trip.ts';
 import { Rights, rightsInShort } from './Rights.tsx';
 import { bestForTime, ChangesAndBorders, LeaveBy, RunsLate, stopWarnings, TIME_WORTH_ON, TimeWorth, type HourValue } from './TripExtras.tsx';
 import { clockDate, clockTime, FLIGHT_LABEL, formatDate, formatDuration, formatKm, formatMoney, formatTime, formatTotal, MODE_LABEL, placeName, QUOTE_LABEL, stopsLabel, TIMING_LABEL, zoneName } from './format.ts';
@@ -27,6 +28,8 @@ interface Props {
   onSwitch?: (segmentId: string) => void;
   /** Changes the journey over to another flight. Left out once the trip is booked. */
   onFlight?: (flightOptionId: string) => void;
+  /** Opens the list of every flight found. */
+  onAllFlights?: () => void;
   /** Left out where prices can no longer change. */
   prices?: FlightPriceActions;
   hourValue?: HourValue;
@@ -35,13 +38,13 @@ interface Props {
   busy?: boolean;
 }
 
-export function JourneyView({ journey, renderExtra, onSwitch, onFlight, prices, hourValue, itinerary, busy }: Props) {
+export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFlights, prices, hourValue, itinerary, busy }: Props) {
   const { segments, from, to } = journey;
   const walking = segments.every((s) => s.mode === 'walk');
   return (
-    <section className="journey" aria-label={journey.direction === 'outbound' ? 'Outbound journey' : 'Return journey'}>
+    <section className="journey" aria-label={`${journeyName(journey.direction, itinerary.request)} journey`}>
       <header>
-        <h2>{journey.direction === 'outbound' ? 'Outbound' : 'Return'}</h2>
+        <h2>{journeyName(journey.direction, itinerary.request)}</h2>
         <p className="route">{from.label} to {to.label}</p>
         <p className="journey-total">
           <strong>{formatDuration(journey.durationMin)}</strong>
@@ -57,7 +60,7 @@ export function JourneyView({ journey, renderExtra, onSwitch, onFlight, prices, 
             key={segment.id} segment={segment} previous={segments[i - 1]} first={i === 0} last={i === segments.length - 1}
             extra={renderExtra?.(segment)} onSwitch={onSwitch} busy={busy}
             choices={segment.mode === 'flight' && onFlight && journey.flightOptions && (
-              <FlightChoices options={journey.flightOptions} selectedId={journey.flightOptionId} onFlight={onFlight} prices={prices} hourValue={hourValue} busy={busy} />
+              <FlightChoices options={journey.flightOptions} selectedId={journey.flightOptionId} onFlight={onFlight} prices={prices} hourValue={hourValue} busy={busy} listed={journey.flightList?.length} onAll={onAllFlights} />
             )}
             compare={segment.mode === 'flight' && prices && <FlightPrices key={segment.offerId} flight={segment} actions={prices} busy={busy} />}
           />
@@ -124,7 +127,7 @@ function Flight({ leg }: { leg: FlightLeg }) {
   );
 }
 
-function Flights({ legs }: { legs: FlightLeg[] }) {
+export function Flights({ legs }: { legs: FlightLeg[] }) {
   return (
     <ol className="flights">
       {legs.map((leg, i) => (
@@ -148,8 +151,10 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /** The flights to choose from, side by side on the figures that differ. */
-function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy }: {
+function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy, listed = 0, onAll }: {
   options: FlightOption[]; selectedId?: string; onFlight: (id: string) => void; prices?: FlightPriceActions; hourValue?: HourValue; busy?: boolean;
+  /** How many flights the full list has. */
+  listed?: number; onAll?: () => void;
 }) {
   const best = TIME_WORTH_ON && hourValue && bestForTime(options, hourValue).id;
   return (
@@ -187,6 +192,7 @@ function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy 
           );
         })}
       </ul>
+      {onAll && listed > options.length && <button type="button" className="quiet all-flights" disabled={busy} onClick={onAll}>See all {listed} flights</button>}
     </section>
   );
 }

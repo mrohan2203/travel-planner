@@ -9,6 +9,7 @@
 import type { Awaitable } from '../database/database.ts';
 import { randomUUID } from 'node:crypto';
 import type { Booking, Itinerary, Mode, Segment, SegmentBooking, Traveler } from '../../../shared/types.ts';
+import { withoutFlightLists } from '../planner/journeys.ts';
 import { ProviderError, type Bookable, type BookingConfirmation, type Providers } from '../providers/types.ts';
 import { convert, groupByCurrency, sum } from '../util/money.ts';
 
@@ -34,7 +35,8 @@ export class BookingAgent {
   }
 
   /** The starting record, with nothing booked. Pass it to run(). */
-  open(itinerary: Itinerary, traveler: Traveler): Booking {
+  open(planned: Itinerary, traveler: Traveler): Booking {
+    const itinerary = withoutFlightLists(planned);
     const booking: Booking = {
       id: randomUUID(),
       itineraryId: itinerary.id,

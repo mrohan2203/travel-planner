@@ -89,6 +89,20 @@ Each flight comes with two or three to choose from (`planner/flightChoice.ts`): 
 
 The rules prefer transit for most local hops, so each transit segment also carries a cab for the same hop, up to the cab distance limit. Where the rules pick a cab, the segment says why if transit was not possible, and carries transit when any runs later or nearby, such as the first train of the morning. **Switch to cab** or **Switch to transit** swaps it in and works out the times, waits and total again (`planner/journeys.ts`). Either one gets there in time for the same train or flight, so nothing else moves. A plan made again after a failed booking keeps the switch.
 
+### Picking flights, step by step
+
+After a search, the app goes through one list per journey and then the whole trip: departing flight, returning flight (or trip 1, 2, 3), whole trip (`web/src/FlightResults.tsx`, `Stage` in `web/src/App.tsx`). Trips by train or road go straight to the whole trip.
+
+- **The list** has every flight found for that day, up to 80 (`listFlights` in `planner/flightChoice.ts`). Kiwi.com answers with at most 15 per search, so this is not every flight on sale. Filters show how many flights each answer leaves and the lowest price (`shared/flightFilter.ts`). An estimate never sorts ahead of a live price by price.
+- **One flight** opens in a panel with its details and its price with more bags (`POST /api/itineraries/:id/flight-details`). Each bag price is one more Kiwi.com search. Seat, change and refund rules are not known, and the panel says so.
+- **Select** plans the rides around that flight (`POST /api/itineraries/:id/pick`). A pick that clashes with the next journey is refused, or the rest is planned again where it can be.
+- **Cabins** are asked from the flight source. Estimated fares in the higher cabins are a rough guess.
+- **Multi-city** takes up to four trips. It has no Be there by, 7-day prices or stay on the way.
+
+### Tracked prices
+
+**Track this price** keeps the lowest live price of a trip in the account, for up to five trips (`server/src/account/watches.ts`). Prices older than six hours are looked up when the owner opens My trips. With `CRON_SECRET` set on Vercel, `/api/cron/prices` also runs once a day. An email goes out when the price is 5% or more below the last one told, only through a real mail server and only to a confirmed address.
+
 ### Be there by
 
 Choose **Be there by** instead of **Leave after** to give the time you must be at the destination, in its local time. The planner works back from it: the last ride from the airport, the last landing that makes that ride, then flights from the last possible day backwards (`searchBack` in `planner/legs.ts`). The plan opens with the time to leave home. Trips by train or flight aim to be 30 minutes early (`deadlineCushionMin`). On a round trip, only the way out has a set arrival time. Working back can take a few more live searches than leaving after a time.
@@ -254,7 +268,7 @@ This runs with `BOOKING_MODE=simulate`, against pretend providers. It is ready f
 
 ## Where the prices come from
 
-- **Live flights:** `providers/live/kiwi.ts` and `providers/live/googleFlights.ts`. One adult, economy, one way. A round trip is priced as two one-way tickets, which can cost more than a return ticket. When Kiwi.com lists no direct flight but one was recorded, the recorded one is offered too, at an estimated price.
+- **Live flights:** `providers/live/kiwi.ts` and `providers/live/googleFlights.ts`. One way, for the travellers and cabin asked for. A round trip is priced as two one-way tickets, which can cost more than a return ticket. When Kiwi.com lists no direct flight but one was recorded, the recorded one is offered too, at an estimated price.
 - **Estimated flights:** `providers/mock/flight.ts` finds the airlines and `providers/mock/fareModel.ts` sets the price. The model was fitted to 13 route averages from OAG's 2025 figures. It is within 14% on half of them and 30% on all of them. Against live Kiwi.com fares on 17 routes for one day in February 2027, estimates ran from less than half to 4.5 times the live price, so treat a single fare as a rough guide. Budget airlines on short routes are often far cheaper.
 - **Recorded timetable:** `data/timetable-winter.json` (January to March 2026) and `data/timetable-summer.json` (July to September 2026), worked out from aircraft transponder signals. Gate times are inferred from take-off and landing. Coverage is thin where there are few receivers, and airlines change timetables, so these times are a guide. In the same check, 40 of 115 live direct flights had the same flight number in the timetable, and 32 of those left within 15 minutes of the recorded time.
 - **Aircraft:** no fare source used by default names one, so it comes from the same transponder records, matched by airline, route and flight number or departure time. The app marks it "usual", names two types when they alternate, and says "Not known" when there is no match. Google Flights names the aircraft itself.

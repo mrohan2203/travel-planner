@@ -1,12 +1,15 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { recheckedOn, usesFoundPrice, wholeTrip } from '../../shared/cost.ts';
 import { partyOf, partyProblem } from '../../shared/party.ts';
-import type { AppConfig, Booking, DayCheck, Itinerary } from '../../shared/types.ts';
+import { MAX_LEGS } from '../../shared/trip.ts';
+import type { AppConfig, Booking, DayCheck, Direction, Itinerary, TripRequest } from '../../shared/types.ts';
 import { BookingAgent, keyFor, segmentsOf, servicesToAvoid } from './booking/bookingAgent.ts';
 import type { Accounts } from './account/accounts.ts';
 import { MailError, type Mailer } from './account/mailer.ts';
 import { accountRoutes, keepTrip, readSession, signedIn, ticketSender } from './account/routes.ts';
+import { checkDaily } from './account/watches.ts';
 import type { Assistant } from './assistant/assistant.ts';
 import { TripActions } from './assistant/tripActions.ts';
 import { bookingLinks } from './booking/bookingLinks.ts';
@@ -56,6 +59,8 @@ export interface AppDependencies {
   retentionDays?: number;
   /** For hosts that stop the server between requests: keeps it running until this has finished. */
   finishLater?: (work: Promise<unknown>) => void;
+  /** Lets a scheduler start the daily check of tracked prices. Without it that address does not exist. */
+  cronSecret?: string;
   /** Present only when the demo may make a booking fail on purpose. */
   failures?: FailureSwitch;
 }
@@ -68,12 +73,17 @@ const point = z.object({
   city: z.boolean().optional(),
 });
 
+const bagCount = z.object({ cabin: z.number().int().min(0).max(1), checked: z.number().int().min(0).max(2) });
+const direction = z.custom<Direction>((value) => typeof value === 'string' && /^(outbound|return|leg-[2-9])$/.test(value), 'There is no such part of the trip.');
+
 const tripRequest = z.object({
   origin: point,
   destination: point,
-  tripType: z.enum(['one-way', 'round-trip']),
+  tripType: z.enum(['one-way', 'round-trip', 'multi-city']),
   departDate: z.string(),
   returnDate: z.string().optional(),
+  more: z.array(z.object({ origin: point, destination: point, departDate: z.string() })).max(MAX_LEGS - 1, `Plan at most ${MAX_LEGS} trips at once.`).optional(),
+  cabin: z.enum(['economy', 'premium', 'business', 'first']).optional(),
   earliestTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default('08:00'),
   arriveBy: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   hourValueUsd: z.number().min(0).max(1000).optional(),
@@ -82,10 +92,17 @@ const tripRequest = z.object({
       const problem = partyProblem(party);
       if (problem) ctx.addIssue({ code: 'custom', message: problem });
     }).optional(),
-  bags: z.object({ cabin: z.number().int().min(0).max(1), checked: z.number().int().min(0).max(2) }).optional(),
+  bags: bagCount.optional(),
   cardFeePercent: z.number().min(0).max(10).optional(),
   currency: z.enum(DISPLAY_CURRENCIES as [string, ...string[]]).default('USD'),
-});
+})
+  // Only the kind of trip that has them keeps its other days.
+  .transform(({ returnDate, more, ...request }): TripRequest => ({
+    ...request, ...(request.tripType === 'round-trip' && returnDate !== undefined ? { returnDate } : {}), ...(request.tripType === 'multi-city' && more ? { more } : {}),
+  }));
+
+/** Vercel stops a request after 60 seconds, and the last check can take 20. */
+const CRON_WORK_MS = 35_000;
 
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time.');
 const realDate = z.iso.date('Enter a date.');
@@ -134,7 +151,7 @@ const segmentReport = z.object({
 const fail = (res: Response, status: number, code: string, message: string, field?: string) =>
   void res.status(status).json({ error: { code, message, field } });
 
-export function createApp({ geocoder, planner, agent, store, mockProviders, liveFlights, airlinePrices, flightStatus, bookingMode, uberClientId, failures, assistant, limitRequests = false, trustProxy, retentionDays, accounts, mailer, finishLater = () => {} }: AppDependencies) {
+export function createApp({ geocoder, planner, agent, store, mockProviders, liveFlights, airlinePrices, flightStatus, bookingMode, uberClientId, failures, assistant, limitRequests = false, trustProxy, retentionDays, accounts, mailer, finishLater = () => {}, cronSecret }: AppDependencies) {
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) app.set('trust proxy', trustProxy);
@@ -153,7 +170,14 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
 
   if (accounts) {
     app.use('/api', readSession(accounts, fail));
-    app.use('/api/account', accountRoutes({ accounts, mailer, store, limit, finishLater, fail }));
+    app.use('/api/account', accountRoutes({ accounts, mailer, store, planner, limit, finishLater, fail }));
+  }
+  if (accounts && cronSecret) {
+    const secret = createHash('sha256').update(`Bearer ${cronSecret}`).digest();
+    app.get('/api/cron/prices', async (req, res) => {
+      if (!timingSafeEqual(createHash('sha256').update(req.get('Authorization') ?? '').digest(), secret)) return fail(res, 401, 'NOT_ALLOWED', 'This address is for the scheduler.');
+      res.json({ checked: await checkDaily({ accounts, planner, ...(mailer?.kind === 'smtp' ? { mailer } : {}) }, CRON_WORK_MS) });
+    });
   }
   /** True when someone else's account holds this trip, or nobody is signed in to the one that does. It has then answered. */
   const isPrivate = async (booking: Booking | undefined, res: Response): Promise<boolean> => {
@@ -202,6 +226,7 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
       retentionDays: retentionDays ?? null,
       accounts: accounts !== undefined,
       email: (accounts && mailer?.kind) ?? null,
+      dailyPrices: accounts !== undefined && Boolean(cronSecret),
       failureSimulation: bookingMode === 'simulate' && failures !== undefined,
     };
     res.json(config);
@@ -305,6 +330,27 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
     if (!switched) return fail(res, 404, 'NOT_FOUND', 'There is no other option for that part of the trip.');
     await store.saveItinerary(switched);
     res.json(forWeb(switched));
+  });
+
+  /** One of the flights in the list, with its price for more bags. */
+  app.post('/api/itineraries/:id/flight-details', priceLimit, async (req, res) => {
+    const wanted = z.object({ direction, offerId: z.string().max(300) }).parse(req.body);
+    const itinerary = await store.itinerary(req.params.id as string);
+    if (!itinerary) return fail(res, 410, 'ITINERARY_EXPIRED', 'These fares have expired. Plan the trip again.');
+    const details = await planner.flightDetails(itinerary, wanted.direction, wanted.offerId);
+    if (!details) return fail(res, 404, 'NOT_FOUND', 'That flight is not in the list any more.');
+    res.json(details);
+  });
+
+  /** Picks any flight in the list, and plans the rides around it. */
+  app.post('/api/itineraries/:id/pick', async (req, res) => {
+    const wanted = z.object({ direction, offerId: z.string().max(300), bags: bagCount.optional() }).parse(req.body);
+    const itinerary = await changeable(req.params.id, res);
+    if (!itinerary) return;
+    const picked = await planner.pickFlight(itinerary, wanted.direction, wanted.offerId, wanted.bags);
+    if (!picked) return fail(res, 404, 'NOT_FOUND', 'That flight is not in the list any more.');
+    await store.saveItinerary(picked);
+    res.json(forWeb(picked));
   });
 
   /** Books a flight on another site, or records the price the traveller saw on the airline's site. */
@@ -446,7 +492,7 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
   const replan = async (booking: Booking): Promise<Itinerary> => {
     const fresh = await planner.plan(booking.itinerary.request, servicesToAvoid(booking));
     const held = booking.mode === 'links' ? heldBookings(booking) : [];
-    const itinerary = { ...repeatSwitches(booking.itinerary, repeatFlights(booking.itinerary, fresh)), replaces: booking.id, ...(held.length ? { held } : {}) };
+    const itinerary = { ...repeatSwitches(booking.itinerary, await planner.keepPicks(booking.itinerary, repeatFlights(booking.itinerary, fresh))), replaces: booking.id, ...(held.length ? { held } : {}) };
     await store.saveItinerary(itinerary);
     return itinerary;
   };

@@ -41,13 +41,13 @@ function hubsFor(itinerary: Itinerary): Airport[] {
 
 /** False without a source that knows the cheapest flight of a day, or with nothing on the way. A trip with a set arrival time has no days to spare. */
 export const canStopOver = (itinerary: Itinerary, flights: FlightProvider): boolean =>
-  flights.cheapestByDay !== undefined && !itinerary.request.arriveBy && hubsFor(itinerary).length > 0;
+  flights.cheapestByDay !== undefined && !itinerary.request.arriveBy && itinerary.request.tripType !== 'multi-city' && hubsFor(itinerary).length > 0;
 
 export async function stopovers(itinerary: Itinerary, flights: FlightProvider): Promise<Stopovers | undefined> {
   if (!canStopOver(itinerary, flights)) return undefined;
-  const { request: { bags, travellers, currency, returnDate }, rates } = itinerary;
+  const { request: { bags, travellers, cabin, currency, returnDate }, rates } = itinerary;
   const flight = flightIn(itinerary.journeys[0]!.segments)!;
-  const people = { ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}) };
+  const people = { ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}), ...(cabin ? { cabin } : {}) };
   const inCurrency = (offer: Offer): Money => convert(offer.fare, currency, rates);
   const short = (offer: Offer): StopoverFlight => ({
     serviceName: offer.serviceName, from: offer.from, to: offer.to, departAt: offer.departAt, arriveAt: offer.arriveAt, fare: inCurrency(offer),

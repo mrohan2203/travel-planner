@@ -5,7 +5,7 @@
  * links to Kiwi.com instead.
  */
 import { z } from 'zod';
-import type { Bags, FlightLeg, Money, Offer, Travellers } from '../../../../shared/types.ts';
+import type { Bags, Cabin, FlightLeg, Money, Offer, Travellers } from '../../../../shared/types.ts';
 import { ONE_ADULT, seatsOf } from '../../../../shared/party.ts';
 import { currencyOf } from '../../data/countries.ts';
 import { airlineByCode, airportByCode } from '../../data/world.ts';
@@ -18,6 +18,9 @@ const URL = 'https://mcp.kiwi.com';
 /** Currencies the app quotes in that Kiwi.com refuses. */
 const NOT_OFFERED = new Set(['KES']);
 const MAX_STOPS = 2;
+/** Economy is not sent, because Kiwi.com assumes it. */
+const CABIN_CODE: Record<Cabin, string | undefined> = { economy: undefined, premium: 'W', business: 'C', first: 'F' };
+const inCabin = (cabin: Cabin = 'economy') => (CABIN_CODE[cabin] ? { cabinClass: CABIN_CODE[cabin] } : {});
 /** An answer normally takes a second or two. */
 const TIMEOUT_MS = 15_000;
 
@@ -38,21 +41,21 @@ type Answer = z.infer<typeof result>;
 export class KiwiProvider extends LiveFlightProvider<Answer> {
   readonly name = 'Kiwi.com';
 
-  protected async searchDate({ pairs, departAfter, bags: wanted, travellers: party = ONE_ADULT, fresh }: FlightQuery, date: string): Promise<Offer[]> {
+  protected async searchDate({ pairs, departAfter, bags: wanted, travellers: party = ONE_ADULT, cabin, fresh }: FlightQuery, date: string): Promise<Offer[]> {
     const origin = pairs[0]!.from;
     const request = {
       ...trip(pairs, date),
       // Only the best few come back, so leave out flights the traveller could not reach.
       dtime_from: date === localDate(departAfter, origin.timeZone) ? Math.floor(localMinutes(departAfter, origin.timeZone) / 60) : 0,
       sort: 'quality',
-      ...people(party, wanted),
+      ...people(party, wanted), ...inCabin(cabin),
     };
     const find = async (maxStops: number, more: { allow_self_transfer?: false; sort?: 'price' } = {}) => {
       const asked = { ...request, max_sector_stopovers: maxStops, ...more };
       const answer = await this.remember(JSON.stringify(asked), () => ask(asked), fresh);
       return answer.itineraries
         .map((found) => itinerary.safeParse(found))
-        .map((parsed) => (parsed.success ? toOffer(parsed.data, pairs, answer.currency ?? request.currency, seatsOf(party)) : undefined))
+        .map((parsed) => (parsed.success ? toOffer(parsed.data, pairs, answer.currency ?? request.currency, seatsOf(party), cabin) : undefined))
         .filter((offer): offer is Offer => offer !== undefined && ms(offer.departAt) >= ms(departAfter));
     };
     // Kiwi.com sends 15 results at most. Flights with fewer stops can be crowded
@@ -77,6 +80,24 @@ export class KiwiProvider extends LiveFlightProvider<Answer> {
     return unique(offers);
   }
 
+  /** One small search around the flight's own hour, so that it is among the 15 results. */
+  async priceWithBags(flight: Offer, bags: Bags, party: Travellers = ONE_ADULT): Promise<Offer | undefined> {
+    const pairs = [{ from: flight.from, to: flight.to }];
+    const zone = flight.from.timeZone;
+    const hour = Math.floor(localMinutes(flight.departAt, zone) / 60);
+    const asked = {
+      ...trip(pairs, localDate(flight.departAt, zone)), dtime_from: hour, dtime_to: Math.min(hour + 1, 23), sort: 'price',
+      max_sector_stopovers: (flight.flights?.length ?? 1) - 1, ...(flight.oneTicket ? { allow_self_transfer: false } : {}), ...people(party, bags), ...inCabin(flight.cabin),
+    };
+    const answer = await this.remember(JSON.stringify(asked), () => ask(asked));
+    for (const found of answer.itineraries) {
+      const parsed = itinerary.safeParse(found);
+      const offer = parsed.success && toOffer(parsed.data, pairs, answer.currency ?? asked.currency, seatsOf(party), flight.cabin);
+      if (offer && offer.serviceKey === flight.serviceKey) return offer;
+    }
+    return undefined;
+  }
+
   /**
    * The lowest fare on one ticket for each day. One search covers the whole
    * week, but Kiwi.com sends 15 results at most, so a cheap day can crowd out a
@@ -87,17 +108,17 @@ export class KiwiProvider extends LiveFlightProvider<Answer> {
   }
 
   /** The flights that have those fares. */
-  async cheapestByDay({ pairs, dates, notBefore, bags, travellers: party = ONE_ADULT }: WeekQuery): Promise<Record<string, Offer | null>> {
+  async cheapestByDay({ pairs, dates, notBefore, bags, travellers: party = ONE_ADULT, cabin }: WeekQuery): Promise<Record<string, Offer | null>> {
     const lowest: Record<string, Offer | null> = {};
     const read = async (from: string, to: string) => {
       const asked = {
         ...trip(pairs, from), ...(to === from ? {} : { departureDateTo: dayMonthYear(to) }), dtime_from: Math.floor(notBefore / 60),
-        sort: 'price', max_sector_stopovers: MAX_STOPS, allow_self_transfer: false, ...people(party, bags),
+        sort: 'price', max_sector_stopovers: MAX_STOPS, allow_self_transfer: false, ...people(party, bags), ...inCabin(cabin),
       };
       const answer = await this.remember(JSON.stringify(asked), () => ask(asked));
       for (const found of answer.itineraries) {
         const parsed = itinerary.safeParse(found);
-        const offer = parsed.success && toOffer(parsed.data, pairs, answer.currency ?? asked.currency, seatsOf(party));
+        const offer = parsed.success && toOffer(parsed.data, pairs, answer.currency ?? asked.currency, seatsOf(party), cabin);
         if (!offer || localMinutes(offer.departAt, offer.from.timeZone) < notBefore) continue;
         const day = localDate(offer.departAt, offer.from.timeZone);
         if (!lowest[day] || offer.fare.amountMinor < lowest[day].fare.amountMinor) lowest[day] = offer;
@@ -210,7 +231,7 @@ async function send(request: Record<string, unknown>): Promise<Answer> {
   return answer.data;
 }
 
-function toOffer({ price, bookingUrl, baggage, outbound }: z.infer<typeof itinerary>, pairs: FlightQuery['pairs'], currency: string, seats: number): Offer | undefined {
+function toOffer({ price, bookingUrl, baggage, outbound }: z.infer<typeof itinerary>, pairs: FlightQuery['pairs'], currency: string, seats: number, cabin?: Cabin): Offer | undefined {
   const { segments } = outbound;
   // Some results land at one airport of a city and leave from another, with no transfer included.
   if (segments.some((s, i) => i > 0 && s.from !== segments[i - 1]!.to)) return undefined;
@@ -253,7 +274,7 @@ function toOffer({ price, bookingUrl, baggage, outbound }: z.infer<typeof itiner
     quote: { kind: 'live', note: `Price on Kiwi.com at ${iso(Date.now()).slice(11, 16)} UTC.` },
     timing: { kind: 'live', note: 'From Kiwi.com, local to each airport.' },
     ...(bookingUrl && /^https:\/\/(www\.)?kiwi\.com\//.test(bookingUrl) ? { link: { url: bookingUrl, label: 'See this flight on Kiwi.com' } } : {}),
-    flights,
+    flights, ...(cabin && cabin !== 'economy' ? { cabin } : {}),
     // Kiwi.com counts the bags of everyone together.
     bags: { cabin: Math.floor((baggage?.cabinBag ?? 0) / seats), checked: Math.floor((baggage?.checkedBag ?? 0) / seats) },
     facts: [

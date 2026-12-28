@@ -4,7 +4,8 @@ import { partyOf, partyText } from '../../shared/party.ts';
 import type { Itinerary, TripRequest } from '../../shared/types.ts';
 import { clockDate } from './format.ts';
 import { greatCircle, RAD, useAirports, useLand, type Spot } from './mapMath.ts';
-import { BAGS } from './TripForm.tsx';
+import { cabinOf, CABINS, goesTo, legsOf } from '../../shared/trip.ts';
+import { BAGS, TRIP_TYPES } from './TripForm.tsx';
 
 interface Hop { from: Spot; to: Spot; ground?: boolean }
 interface Pin { at: Spot; name: string }
@@ -151,13 +152,13 @@ export function TripSummary({ request: r, editing, onEdit }: { request: TripRequ
   const clock = (time: string) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' }).format(new Date(`2000-01-01T${time}Z`));
   const bags = BAGS.find(([, b]) => b?.cabin === r.bags?.cabin && b?.checked === r.bags?.checked)?.[0];
   const facts = [
-    r.returnDate ? `${day(r.departDate)} to ${day(r.returnDate)}` : day(r.departDate),
+    r.more ? legsOf(r).map((leg) => day(leg.departDate)).join(', ') : r.returnDate ? `${day(r.departDate)} to ${day(r.returnDate)}` : day(r.departDate),
     r.arriveBy ? `Be there by ${clock(r.arriveBy)}` : r.earliestTime && `Leave after ${clock(r.earliestTime)}`,
-    r.tripType === 'round-trip' ? 'Round trip' : 'One way', partyText(partyOf(r)), bags, r.currency,
+    TRIP_TYPES[r.tripType], partyText(partyOf(r)), cabinOf(r) !== 'economy' && CABINS[cabinOf(r)], bags, r.currency,
   ].filter(Boolean);
   return (
     <div className="trip-summary">
-      <p className="trip-name">{r.origin.label} <span>to</span> {r.destination.label}</p>
+      <p className="trip-name">{r.origin.label} <span>to</span> {goesTo(r)}</p>
       <ul>{facts.map((f) => <li key={f as string}>{f}</li>)}</ul>
       <button type="button" className="on-band" aria-expanded={editing} onClick={onEdit}>{editing ? 'Close' : 'Edit trip'}</button>
     </div>

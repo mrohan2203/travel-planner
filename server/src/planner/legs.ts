@@ -4,7 +4,7 @@
  * a service at the right time.
  */
 import { ONE_ADULT, seatsOf } from '../../../shared/party.ts';
-import type { Bags, Decision, FlightLabel, Mode, Offer, Place, Travellers } from '../../../shared/types.ts';
+import type { Bags, Cabin, Decision, FlightLabel, Mode, Offer, Place, Travellers } from '../../../shared/types.ts';
 import { separateAt } from '../data/alliances.ts';
 import { borderClosed, countryName } from '../data/borders.ts';
 import { roadDistanceKm } from '../data/roads.ts';
@@ -15,7 +15,7 @@ import type { ModeThresholds, TimingBuffers } from '../rules/thresholds.ts';
 import { distanceKm } from '../util/geo.ts';
 import { convert, decimalsOf } from '../util/money.ts';
 import { addMinutes, atLocal, iso, localDate, MINUTE, minutesBetween, ms } from '../util/time.ts';
-import { chooseFlights } from './flightChoice.ts';
+import { chooseFlights, listFlights } from './flightChoice.ts';
 
 export interface PlannedSegment {
   offer: Offer;
@@ -37,8 +37,8 @@ export interface PlannedBackup {
   arriveAt: string;
 }
 
-/** `flightOptions` includes the plan in `segments`, which comes first. */
-export type LegResult = { segments: PlannedSegment[]; flightOptions?: PlannedOption[]; backup?: PlannedBackup } | { failed: string[] };
+/** `flightOptions` includes the plan in `segments`, which comes first. `listed` is every flight found, the best overall first. */
+export type LegResult = { segments: PlannedSegment[]; flightOptions?: PlannedOption[]; listed?: Offer[]; backup?: PlannedBackup } | { failed: string[] };
 
 export interface PlanningContext {
   providers: Providers;
@@ -53,6 +53,9 @@ export interface PlanningContext {
   bags?: Bags;
   /** Everyone the prices are for. */
   travellers?: Travellers;
+  cabin?: Cabin;
+  /** The service key of the one flight to plan with, when the traveller picked it. */
+  only?: string;
   /** False when only the cost and time matter, which saves searches. */
   backups?: boolean;
 }
@@ -120,12 +123,12 @@ export class LegPlanner {
         // Ahead of the train only while it is direct. Changing planes takes longer than the rail trip.
         // A hop over water too short for a usual flight is only worth it without a change.
         const nonstop = choice.mode === 'flight' && (choice.ruleId === 'city-names/flight' || km < this.ctx.thresholds.flightMinKm);
-        let options = await this.viaHubs(choice.mode, hubs[choice.mode].pairs, from, to, window, why, nonstop);
+        let { options, listed } = await this.viaHubs(choice.mode, hubs[choice.mode].pairs, from, to, window, why, nonstop);
         // Nothing useful flies from the small airports nearby, so look further for busier ones.
-        if (!options.length && choice.mode === 'flight' && !nonstop) options = await this.viaHubs('flight', this.busierAirports(from, to), from, to, window, why);
+        if (!options.length && choice.mode === 'flight' && !nonstop) ({ options, listed } = await this.viaHubs('flight', this.busierAirports(from, to), from, to, window, why));
         if (options.length) {
           const { segments, backup } = options[0]!;
-          return { segments, ...(backup ? { backup } : {}), ...(options.length > 1 ? { flightOptions: options } : {}) };
+          return { segments, ...(listed ? { listed } : {}), ...(backup ? { backup } : {}), ...(options.length > 1 ? { flightOptions: options } : {}) };
         }
       } else {
         const segments = await this.direct(choice.mode, ground!, why, (mode) => availability[mode].available && inRange(mode));
@@ -259,7 +262,7 @@ export class LegPlanner {
     { departAfter, arriveBy: deadline }: TimeWindow,
     decision: PlannedSegment['decision'],
     nonstop = false,
-  ): Promise<PlannedOption[]> {
+  ): Promise<{ options: PlannedOption[]; listed?: Offer[] }> {
     // A bare city name starts or ends at the hub itself.
     const connect = async (a: Place, b: Place, window: TimeWindow): Promise<LegResult> =>
       (a.kind === 'city' || b.kind === 'city' ? { segments: [] } : this.plan(a, b, window, 'connector'));
@@ -288,16 +291,17 @@ export class LegPlanner {
       const reach = access.get(pair.from.code!);
       return reach ? [{ pair, ready: addMinutes(reach.at(-1)?.offer.arriveAt ?? departAfter, pair.boardingMin) }] : [];
     });
-    if (!reachable.length) return [];
+    if (!reachable.length) return { options: [] };
     const soonest = iso(Math.min(...reachable.map((r) => ms(r.ready))));
     const search = (after: string) => (mode === 'flight'
-      ? this.ctx.providers.flight.search({ pairs: reachable.map((r) => r.pair), departAfter: after, ...(this.ctx.bags ? { bags: this.ctx.bags } : {}), ...(this.ctx.travellers ? { travellers: this.ctx.travellers } : {}) })
+      ? this.ctx.providers.flight.search({ pairs: reachable.map((r) => r.pair), departAfter: after, ...(this.ctx.bags ? { bags: this.ctx.bags } : {}), ...(this.ctx.travellers ? { travellers: this.ctx.travellers } : {}), ...(this.ctx.cabin ? { cabin: this.ctx.cabin } : {}) })
       : this.ctx.providers.train.search({ ...reachable[0]!.pair, departAfter: after }));
     const inTime = (o: Offer) => ms(o.arriveAt) <= (latestLanding.get(o.to.code!) ?? Infinity);
     const offers = deadline ? await searchBack(mode, reachable.map((r) => r.pair), latestLanding, soonest, search, inTime) : await search(soonest);
     for (const offer of offers) {
       const match = reachable.find((r) => r.pair.from.code === offer.from.code && r.pair.to.code === offer.to.code);
       if (!match || this.ctx.avoid.has(offer.serviceKey) || ms(offer.departAt) < ms(match.ready)) continue;
+      if (mode === 'flight' && this.ctx.only && offer.serviceKey !== this.ctx.only) continue;
       if (!inTime(offer) || (nonstop && (offer.flights?.length ?? 1) > 1)) continue;
       candidates.push({ offer, pair: match.pair, usd: this.usd(offer), score: this.score(offer, match.pair, from, to, departAfter, deadline) });
     }
@@ -350,7 +354,7 @@ export class LegPlanner {
           const backup = mode === 'flight' && this.ctx.backups !== false ? await backupFor(candidate.offer) : undefined;
           options.push({ labels, segments: built.get(candidate.offer.offerId)!, ...(backup ? { backup } : {}) });
         }
-        return options;
+        return { options, ...(mode === 'flight' ? { listed: listFlights(candidates).map((c) => c.offer) } : {}) };
       }
       const segments = await build(missing);
       if (segments) {
@@ -361,7 +365,7 @@ export class LegPlanner {
         failures++;
       }
     }
-    return [];
+    return { options: [] };
   }
 
   /** For one traveller, so that it can be weighed against an hour of their time. */

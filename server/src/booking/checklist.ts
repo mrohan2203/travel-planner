@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { partyOf } from '../../../shared/party.ts';
 import type { Booking, HeldBooking, Itinerary, Segment, SegmentBooking, SegmentReport } from '../../../shared/types.ts';
 import { convert, groupByCurrency, sum } from '../util/money.ts';
+import { withoutFlightLists } from '../planner/journeys.ts';
 import { segmentsOf } from './bookingAgent.ts';
 import { bookingLinks, type LinkOptions } from './bookingLinks.ts';
 
@@ -19,7 +20,8 @@ import { bookingLinks, type LinkOptions } from './bookingLinks.ts';
 const sellsOut = (s: Segment) => s.mode === 'flight' || s.mode === 'train';
 export const inBookingOrder = (segments: Segment[]): Segment[] => [...segments.filter(sellsOut), ...segments.filter((s) => !sellsOut(s))];
 
-export function openChecklist({ held = [], ...itinerary }: Itinerary, given: LinkOptions = {}): Booking {
+export function openChecklist({ held = [], ...planned }: Itinerary, given: LinkOptions = {}): Booking {
+  const itinerary = withoutFlightLists(planned);
   const options = { ...given, party: partyOf(itinerary.request) };
   const kept = new Set<HeldBooking>();
   const record = (s: Segment): SegmentBooking => {

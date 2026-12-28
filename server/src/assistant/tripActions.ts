@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { recheckedOn, wholeTrip } from '../../../shared/cost.ts';
 import { partyOf, partyProblem, partyText } from '../../../shared/party.ts';
+import { cabinOf, goesTo } from '../../../shared/trip.ts';
 import type { Booking, Itinerary, Journey, Money, PricedOffer, Segment, TripRequest } from '../../../shared/types.ts';
 import { currentStep, reportSegment } from '../booking/checklist.ts';
 import type { TripStore } from '../booking/store.ts';
@@ -128,6 +129,7 @@ export class TripActions {
     if (now.held) throw new ActionError('Part of this trip is already booked, so its dates and travellers cannot be changed here.');
     const { request } = now;
     if (wanted.return_date && request.tripType !== 'round-trip') throw new ActionError('This is a one-way trip. The traveller can make it a round trip with Edit trip.');
+    if (request.more && (wanted.depart_date ?? request.departDate) > request.more[0]!.departDate) throw new ActionError('That is after the next flight of this multi-city trip. The traveller can change the other days with Edit trip.');
     const party = partyOf(request);
     const travellers = { adults: wanted.adults ?? party.adults, children: wanted.children ?? party.children, infants: wanted.infants ?? party.infants };
     const problem = partyProblem(travellers);
@@ -218,7 +220,8 @@ export function describeTrip(trip: Trip) {
   return {
     today: iso(Date.now()).slice(0, 10), stage: booking ? 'booking' : 'planning',
     asked_for: {
-      from: request.origin.label, to: request.destination.label, type: request.tripType, depart: request.departDate, ...(request.returnDate ? { return: request.returnDate } : {}),
+      from: request.origin.label, to: goesTo(request), type: request.tripType, cabin: cabinOf(request), depart: request.departDate, ...(request.returnDate ? { return: request.returnDate } : {}),
+      ...(request.more ? { then: request.more.map((leg) => ({ from: leg.origin.label, to: leg.destination.label, depart: leg.departDate })) } : {}),
       ...(request.arriveBy ? { arrive_by: request.arriveBy } : { earliest_time: request.earliestTime }), travellers: partyText(partyOf(request)), bags_each: request.bags ?? 'a small bag only',
     },
     total: amount(itinerary.totalFare), ...steps,

@@ -1,7 +1,10 @@
 /** Types shared by the API and the web app. All instants are ISO 8601 strings in UTC. */
 
 export type Mode = 'walk' | 'cab' | 'transit' | 'train' | 'flight';
-export type TripType = 'one-way' | 'round-trip';
+export type TripType = 'one-way' | 'round-trip' | 'multi-city';
+export type Cabin = 'economy' | 'premium' | 'business' | 'first';
+/** Which part of the trip a journey is. In a multi-city trip the first is the outbound one, and the rest are leg-2, leg-3 and so on. */
+export type Direction = 'outbound' | 'return' | `leg-${number}`;
 
 /** An integer number of the currency's smallest unit, so sums never drift. */
 export interface Money {
@@ -177,6 +180,10 @@ export interface Offer {
   facts?: Fact[];
   /** Bags in the fare for each traveller with a seat. Missing when the source does not say. */
   bags?: Bags;
+  /** The cabin that was asked for. Missing means economy. */
+  cabin?: Cabin;
+  /** The bags that this price was asked with, for each traveller with a seat, when they are not the ones in the trip request. */
+  bagsAsked?: Bags;
   /** What each site charges for this flight, once compared. The one it was found with comes first, then the airline. */
   sellers?: SellerPrice[];
   /** The site the traveller chose to book on. */
@@ -232,7 +239,31 @@ export interface Segment extends PricedOffer {
   before?: { minutes: number; label: string };
 }
 
-export type FlightLabel = 'cheapest' | 'fastest' | 'fewest-stops' | 'one-airline' | 'good-balance' | 'leaves-earlier' | 'leaves-later';
+export type FlightLabel = 'cheapest' | 'fastest' | 'fewest-stops' | 'one-airline' | 'good-balance' | 'leaves-earlier' | 'leaves-later' | 'your-pick';
+
+/** One of all the flights found for a journey. Picking it builds the journey around it. */
+export interface ListedFlight extends Offer {
+  durationMin: number;
+  fareInDisplayCurrency: Money;
+}
+
+/** One flight with everything there is to know before picking it, and what it costs with more bags. */
+export interface FlightDetails {
+  flight: PricedOffer;
+  /** The cheapest first. The first one is the price in the list. */
+  fares: BagFare[];
+  /** True when some prices with more bags could not be looked up. */
+  incomplete?: true;
+}
+
+export interface BagFare {
+  /** What is asked for, for each traveller with a seat. */
+  asked: Bags;
+  /** What the price then includes. Missing when the source does not say. */
+  bags?: Bags;
+  price: Money;
+  quote: Quote;
+}
 
 /** One of the flights to choose from, with the whole journey built around it. */
 export interface FlightOption {
@@ -265,7 +296,7 @@ export interface LateCheck {
 }
 
 export interface Journey {
-  direction: 'outbound' | 'return';
+  direction: Direction;
   from: Place;
   to: Place;
   departAt: string;
@@ -277,6 +308,8 @@ export interface Journey {
   flightOptions?: FlightOption[];
   /** The option in use. */
   flightOptionId?: string;
+  /** Every flight found, the best overall first. Left out of bookings. */
+  flightList?: ListedFlight[];
   /** When the traveller has to be at the end of the journey. */
   arriveBy?: string;
   /** Missing on bookings saved by older versions. */
@@ -285,13 +318,31 @@ export interface Journey {
   notices: string[];
 }
 
+export interface TripPoint {
+  label: string;
+  lat: number;
+  lon: number;
+  countryCode?: string;
+  city?: boolean;
+}
+
+export interface TripLeg {
+  origin: TripPoint;
+  destination: TripPoint;
+  departDate: string;
+}
+
 export interface TripRequest {
-  origin: { label: string; lat: number; lon: number; countryCode?: string; city?: boolean };
-  destination: { label: string; lat: number; lon: number; countryCode?: string; city?: boolean };
+  origin: TripPoint;
+  destination: TripPoint;
   tripType: TripType;
   /** The day to leave, or the day to be there when `arriveBy` is set. */
   departDate: string;
   returnDate?: string;
+  /** The rest of a multi-city trip, after the first journey. */
+  more?: TripLeg[];
+  /** Missing means economy. */
+  cabin?: Cabin;
   /** Earliest local time to leave, HH:mm. Applies to each direction, but not to an outbound journey with `arriveBy`. */
   earliestTime: string;
   /** Latest time to be at the destination on `departDate`, HH:mm in its local time. */
@@ -565,6 +616,8 @@ export interface AppConfig {
    * null:   neither, so nothing that needs an email is offered.
    */
   email: 'smtp' | 'outbox' | null;
+  /** True when tracked prices are looked up every day, not only when their owner opens the list. */
+  dailyPrices: boolean;
 }
 
 export interface Account {
@@ -597,6 +650,16 @@ export interface SavedSearch {
   /** When it was last planned, and what the trip cost then. */
   searchedAt: string;
   total: Money;
+}
+
+/** A trip whose lowest flight price is looked up again every day. */
+export interface PriceWatch {
+  id: string;
+  request: TripRequest;
+  /** The lowest live price of the flights when the watch began, and now. */
+  first: Money;
+  now: Money;
+  checkedAt: string;
 }
 
 /** What the helper answers. A trip comes with it when the answer changed the trip. */

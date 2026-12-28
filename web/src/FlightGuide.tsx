@@ -171,7 +171,7 @@ export function FlightGuide({ journey, itinerary }: { journey: Journey; itinerar
     return advice ? [{ leg: flown.leg, advice }] : [];
   });
   const [out, back] = itinerary.journeys;
-  const plan = jetLag(journey, { habit, airports, ...(journey.direction === 'return' ? { outbound: out! } : back ? { comesBack: back.departAt } : {}) });
+  const plan = jetLag(journey, { habit, airports, ...(journey.direction === 'return' ? { outbound: out! } : back?.direction === 'return' ? { comesBack: back.departAt } : {}) });
   const changeHabit = (next: SleepHabit) => {
     setHabit(next);
     try { localStorage.setItem(HABIT_KEY, JSON.stringify(next)); } catch { /* It still applies until the page closes. */ }

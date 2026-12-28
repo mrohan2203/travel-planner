@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Account, AppConfig, Booking, HeldBooking, Itinerary, Traveler, TripRequest } from '../../shared/types.ts';
+import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
 import { partyOf, partyText } from '../../shared/party.ts';
+import { goesTo, journeyName } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
-import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, keepTrip, planTrip, refreshStatus, replan, reportSegment, signOut, startBooking, switchSegment } from './api.ts';
+import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
 import { BookingForm } from './BookingForm.tsx';
 import { BookingView } from './BookingView.tsx';
 import { ChecklistView } from './ChecklistView.tsx';
 import { Explore } from './Explore.tsx';
+import { FlightResults, flightInShort, Stepper } from './FlightResults.tsx';
 import { MODE_LABEL } from './format.ts';
 import { Helper } from './Helper.tsx';
 import { JourneyView } from './JourneyView.tsx';
+import { PriceTracker, watchOf } from './PriceTracker.tsx';
 import { ReachMap } from './ReachMap.tsx';
 import { rememberOpened } from './sites.tsx';
 import { RouteMap, TripSummary, WorldMap } from './TripHeader.tsx';
@@ -58,6 +61,26 @@ function Held({ itinerary, held }: { itinerary: Itinerary; held: HeldBooking[] }
   );
 }
 
+/** Which part of planning is on screen: the list of flights for one journey, or the whole trip. */
+interface Stage {
+  /** Undefined for the whole trip. */
+  list?: Direction;
+  /** The traveller came from the whole trip, and goes back there after picking. */
+  back?: boolean;
+  /** The journeys that the traveller has picked a flight for, or left as they are. */
+  done: Direction[];
+}
+const REVIEW: Stage = { done: [] };
+/** Journeys whose flight can still be picked from a list. */
+const withLists = ({ journeys, held }: Itinerary): Direction[] => (held ? [] : journeys.filter((j) => (j.flightList?.length ?? 0) > 1).map((j) => j.direction));
+
+/** The flight that the journey is built around, as it is in the list. */
+const flightOf = ({ journeys }: Itinerary, direction: Direction) => {
+  const journey = journeys.find((j) => j.direction === direction);
+  const flight = journey?.segments.find((s) => s.mode === 'flight');
+  return journey?.flightList?.find((f) => f.offerId === flight?.offerId) ?? flight;
+};
+
 /** What the traveller is asked to sign in for, and what happens next. */
 interface Asking {
   start: AccountStep;
@@ -93,6 +116,8 @@ export function App() {
   const [accountPage, setAccountPage] = useState(false);
   /** Looking for a place to go instead of planning a trip to one. */
   const [exploring, setExploring] = useState(false);
+  const [stage, setStage] = useState<Stage>(REVIEW);
+  const [watches, setWatches] = useState<PriceWatch[]>([]);
   const [asking, setAsking] = useState<Asking | null>(null);
   const results = useRef<HTMLDivElement>(null);
 
@@ -162,7 +187,7 @@ export function App() {
   }, [toCheck]);
 
   // Bring a new itinerary or booking into view.
-  const shown = accountPage ? 'account' : booking?.id ?? itinerary?.id;
+  const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}`);
   useEffect(() => {
     if (!shown) return;
     results.current?.focus({ preventScroll: true });
@@ -182,8 +207,16 @@ export function App() {
       setBusy(false);
     }
   };
+  // The switch in the list of flights shows whether this trip's price is tracked.
+  const watching = account?.email;
+  useEffect(() => {
+    setWatches([]);
+    if (watching) getWatches().then(setWatches, () => { /* The switch then shows as off. Turning it on finds the same watch. */ });
+  }, [watching]);
+
   const showItinerary = (next: Itinerary) => {
     setItinerary(next);
+    setStage({ list: withLists(next)[0], done: [] });
     setAccountPage(false);
     setBooking(null);
     setUpcoming(null);
@@ -220,6 +253,17 @@ export function App() {
     setFormKey((n) => n + 1);
     void plan(request);
   };
+  /** On to the next list that has not been seen, or to the whole trip. */
+  const goOn = (trip: Itinerary, from: Direction) => {
+    const done = [...stage.done.filter((d) => d !== from), from];
+    setStage({ list: stage.back ? undefined : withLists(trip).find((d) => !done.includes(d)), done });
+  };
+  const track = (on: boolean) => attempt(async () => {
+    const watch = watchOf(watches, itinerary!);
+    if (!on) return watch && setWatches(await stopTracking(watch.id));
+    if (!account && !(await askToSignIn('sign-in', 'Sign in to track the price of this trip.'))) return;
+    setWatches(await trackPrice(itinerary!.id));
+  });
   const forget = (id: string) => attempt(async () => {
     await deleteBooking(id);
     try { localStorage.removeItem(TRIP_KEY); } catch { /* Nothing was saved. */ }
@@ -260,6 +304,8 @@ export function App() {
     await keep(trip);
     return emailTicket(trip.id);
   };
+  const lists = itinerary ? withLists(itinerary) : [];
+  const choosing = itinerary?.journeys.find((j) => j.direction === stage.list && lists.includes(j.direction));
   const ticket = booking && config?.accounts && (
     <TicketEmail
       key={booking.id} booking={booking} account={account} email={config.email} onSend={() => sendTicket(booking)}
@@ -296,7 +342,7 @@ export function App() {
             : <p className="reach-offer">No destination yet? <button type="button" className="on-band" onClick={() => setExploring(true)}>How far can I get?</button></p>)}
           {upcoming && !booking && !itinerary && !accountPage && (
             <p className="upcoming">
-              Your trip to <b>{upcoming.itinerary.journeys[0]!.to.label}</b>
+              Your trip to <b>{goesTo(upcoming.itinerary.request)}</b>
               <button type="button" className="secondary" onClick={() => showDay(upcoming, true)}>Open trip day</button>
               <button type="button" className="quiet" onClick={() => showDay(upcoming, false)}>See bookings</button>
             </p>
@@ -309,12 +355,12 @@ export function App() {
       <main className="wrap" ref={results} tabIndex={-1}>
         {accountPage && account ? (
           <AccountPage
-            account={account} email={config?.email ?? null} busy={busy} error={error?.message ?? null} onNewTrip={newTrip}
+            account={account} config={config!} watches={watches} onWatches={setWatches} onTracked={(request) => planOther(request)} busy={busy} error={error?.message ?? null} onNewTrip={newTrip}
             onOpenTrip={(id) => void attempt(async () => showDay(await getBooking(id), false))}
             onSearch={(search) => {
               if (!isPast(search)) return planOther(search.request);
               newTrip();
-              setAsked({ ...search.request, departDate: '', returnDate: undefined });
+              setAsked({ ...search.request, departDate: '', returnDate: undefined, more: search.request.more?.map((leg) => ({ ...leg, departDate: '' })) });
               setFormKey((n) => n + 1);
             }}
             onConfirm={() => void askToSignIn('confirm', undefined, true)}
@@ -350,12 +396,36 @@ export function App() {
               </p>
             )}
             {itinerary.held && <Held itinerary={itinerary} held={itinerary.held} />}
-            <div className="columns">
+            {lists.length > 0 && (
+              <Stepper busy={busy} steps={[
+                ...lists.map((d) => ({
+                  key: d, name: itinerary.request.tripType === 'multi-city' ? journeyName(d, itinerary.request) : d === 'return' ? 'Returning flight' : 'Departing flight', current: stage.list === d,
+                  detail: stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
+                  onOpen: () => { setError(null); setStage({ ...stage, list: d, back: !stage.list || stage.back }); },
+                })),
+                { key: 'review', name: 'Whole trip', detail: 'Door to door, then book', current: !stage.list, onOpen: () => { setError(null); setStage({ done: lists }); } },
+              ]} />
+            )}
+            {!itinerary.held && itinerary.weekPrices && <WeekStrip key={`week-${itinerary.id}`} itinerary={itinerary} start={weekStart} busy={busy} onChoose={planOther} />}
+            {choosing ? (
+              <FlightResults
+                key={`${itinerary.id} ${choosing.direction}`} itinerary={itinerary} journey={choosing} busy={busy} error={error?.message ?? null}
+                pickedId={stage.back || stage.done.includes(choosing.direction) ? flightOf(itinerary, choosing.direction)?.offerId : undefined}
+                tracker={config?.accounts && config.liveFlights && choosing.flightList!.some((f) => f.quote.kind === 'live')
+                  && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy} onChange={(on) => void track(on)} />}
+                onPick={(offerId, bags) => void attempt(async () => {
+                  const next = await pickFlight(itinerary.id, choosing.direction, offerId, bags);
+                  setItinerary(next);
+                  goOn(next, choosing.direction);
+                })}
+                onSkip={() => { setError(null); setStage({ done: lists }); }}
+              />
+            ) : <div className="columns">
               <div>
-                {!itinerary.held && itinerary.weekPrices && <WeekStrip key={`week-${itinerary.id}`} itinerary={itinerary} start={weekStart} busy={busy} onChoose={planOther} />}
                 {!itinerary.held && <Explore key={itinerary.id} itinerary={itinerary} busy={busy} value={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onChoose={planOther} />}
                 {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
                 onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
+                onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
                 prices={!config || !itinerary.flightLinks ? undefined : {
                   links: itinerary.flightLinks, currencies: config.currencies, currency: itinerary.request.currency, checking, travellers: partyText(partyOf(itinerary.request)),
                   onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
@@ -369,7 +439,7 @@ export function App() {
                   if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));
                 })}
               />
-            </div>
+            </div>}
           </>
         ) : null}
       </main>
@@ -425,7 +495,7 @@ export function App() {
             </p>
             {config.accounts && (
               <p>
-                An account holds your email address, a scrambled form of your password that cannot be turned back, your trips and your last 100 searches. A cookie keeps you signed in for 30 days. Deleting your account deletes all of it.
+                An account holds your email address, a scrambled form of your password that cannot be turned back, your trips, your last 100 searches and the trips whose price you track. A cookie keeps you signed in for 30 days. Deleting your account deletes all of it.
                 {config.email === 'smtp' && ' Emails go out through this app’s mail provider.'}
               </p>
             )}

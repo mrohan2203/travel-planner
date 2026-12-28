@@ -1,11 +1,11 @@
-import type { Bags, FlightLeg, Offer, Place, Travellers } from '../../../../shared/types.ts';
+import type { Bags, Cabin, FlightLeg, Offer, Place, Travellers } from '../../../../shared/types.ts';
 import { airportByCode, scheduledFlights, sellersOn, timeZoneAt } from '../../data/world.ts';
 import { distanceKm } from '../../util/geo.ts';
 import { atLocal, iso, localDate, MINUTE, ms } from '../../util/time.ts';
 import { MockBookable, type MockOptions } from '../mock/support.ts';
 import type { FlightProvider } from '../types.ts';
 
-export type FlightQuery = { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; fresh?: boolean };
+export type FlightQuery = { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean };
 
 /** Searches can cost money or load a free service, so the same question is not asked twice in this time. */
 const CACHE_MS = 15 * MINUTE;
