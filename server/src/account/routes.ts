@@ -64,7 +64,7 @@ function toSavedTrip(booking: Booking): SavedTrip {
   return {
     id: booking.id, from: request.origin.label, to: goesTo(request), tripType: request.tripType,
     departAt: first.departAt, timeZone: first.from.timeZone, endsAt: new Date(tripEnd(booking)).toISOString(),
-    booked: parts.filter(isBooked).length, parts: parts.length, failed: booking.failure !== undefined, total: booking.totalFare,
+    booked: parts.filter(isBooked).length, parts: parts.length, failed: booking.failure !== undefined, ...(booking.payment ? { test: true } : {}), total: booking.totalFare,
   };
 }
 

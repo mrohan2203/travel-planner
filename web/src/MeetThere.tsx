@@ -96,7 +96,7 @@ export function MeetThere({ itinerary }: { itinerary: Itinerary }) {
               <li key={`${j.from}${i}`}>
                 <div>
                   <p><b>From {j.from}</b></p>
-                  <p>{j.serviceName}{j.link && <>. <a href={j.link.url} target="_blank" rel="noreferrer">{j.link.label}<span className="sr-only"> (opens a new tab)</span></a></>}</p>
+                  <p>{j.serviceName}</p>
                   <p className="small">Leaves {formatTime(j.leavesAt, j.leavesFrom)}, {formatDate(j.leavesAt, j.leavesFrom)}. Out at {formatTime(j.readyAt, j.meetPlace)}, {formatDate(j.readyAt, j.meetPlace)}</p>
                 </div>
                 <p className="day-cost"><b>{formatMoney(j.cost)}</b><span>{waitText(j)}{!j.live && ', estimate'}</span></p>

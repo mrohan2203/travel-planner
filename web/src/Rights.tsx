@@ -1,4 +1,4 @@
-/** What the airline owes when a flight is late or cancelled. The app says what the rules offer and links to them. */
+/** What the airline owes when a flight is late or cancelled. The app says what the rules offer and names its source. */
 import { mostPaid, owedNow } from '../../shared/rights.ts';
 import type { Running } from '../../shared/tripDay.ts';
 import type { Journey, Money, PassengerRight, Segment } from '../../shared/types.ts';
@@ -16,8 +16,8 @@ export function rightsInShort(rights: PassengerRight[] | undefined): { text: str
   return { text: rights.length ? 'Late or cancelled: refund only' : 'Late or cancelled: no set payment found', pays: false };
 }
 
-const Link = ({ link }: { link: PassengerRight['link'] }) => (
-  <a href={link.url} target="_blank" rel="noreferrer">{link.label}<span className="sr-only"> (opens a new tab)</span></a>
+const Source = ({ link }: { link: PassengerRight['link'] }) => (
+  <span className="source">Source: {link.label}.</span>
 );
 
 export function Rights({ journey }: { journey: Journey }) {
@@ -38,7 +38,7 @@ export function Rights({ journey }: { journey: Journey }) {
                 {r.refundAfterMin !== undefined && <div><dt>{formatDuration(r.refundAfterMin)} late</dt><dd>Refund</dd></div>}
               </dl>
             )}
-            <p className="small">{r.text} <Link link={r.link} /></p>
+            <p className="small">{r.text} <Source link={r.link} /></p>
           </li>
         ))}
       </ul>
@@ -59,7 +59,7 @@ export function OwedNow({ segments, running }: { segments: Segment[]; running: R
         {owed.map(({ right, amount, refund }) => (
           <li key={right.law}>
             <p><b>{LAW[right.law]}: {[amount && `up to ${roundMoney(amount)} each`, refund && 'your money back if you do not travel'].filter(Boolean).join(', or ')}</b></p>
-            <p className="small">{right.text} <Link link={right.link} /></p>
+            <p className="small">{right.text} <Source link={right.link} /></p>
           </li>
         ))}
       </ul>

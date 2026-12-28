@@ -184,7 +184,7 @@ function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy,
               <p className="choice-warnings">{[...new Set([...(flight.bagsMissing ? ['Bags not included'] : []), ...(flight.stops ?? []).flatMap(stopWarnings)])].map((w) => <span key={w}>{w}</span>)}</p>
               {(rights || cities.length > 0) && <p className="choice-rights">{cities.map((c) => <span key={c} className="good">{c}</span>)}{rights && <span className={rights.pays ? 'good' : undefined}>{rights.text}</span>}</p>}
               <p className="choice-trip">Door to door <b>{formatDuration(trip.minutes)}</b> <b>{formatMoney(trip.money)}</b></p>
-              {prices && <AirlineLine flight={flight} links={prices.links[flight.offerId]} checking={prices.checking} />}
+              {prices && <AirlineLine flight={flight} checking={prices.checking} />}
               <button type="button" className="switch-mode" aria-disabled={busy || selected} aria-pressed={selected} aria-label={`${selected ? 'Selected' : 'Choose'}: ${airlines}, ${formatTime(flight.departAt, flight.from)}`} onClick={() => { if (!busy && !selected) onFlight(id); }}>
                 {selected ? 'Selected' : 'Choose'}
               </button>
@@ -257,7 +257,6 @@ function SegmentRow({ segment: s, previous, first, last, extra, choices, compare
           <div className="ride-more">
             {s.flights && <Flights legs={s.flights} />}
             {s.facts && s.facts.length > 0 && <Facts facts={s.facts} />}
-            {s.link && <p className="source-link"><a href={s.link.url} target="_blank" rel="noreferrer">{s.link.label}</a></p>}
             <details>
               <summary>Why {MODE_LABEL[s.mode].toLowerCase()}, and where the price is from</summary>
               <ul>

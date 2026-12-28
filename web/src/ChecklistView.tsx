@@ -8,7 +8,6 @@ import { clockDate, clockTime, formatDate, formatMoney, formatTime, formatTotal,
 import { JourneyView, ModeIcon } from './JourneyView.tsx';
 import { PriceRecheck } from './PriceRecheck.tsx';
 import { SaveShare } from './SaveShare.tsx';
-import { bookLabel, openedSteps, rememberOpened, SiteLink } from './sites.tsx';
 
 type Detail = [label: string, value: string];
 
@@ -88,7 +87,7 @@ function BookingRow({ segment: s, record, travellers, currencies, direction, num
     setAdding(true);
   };
   const details = detailsOf(s, travellers);
-  const [link, other] = record.links ?? [];
+  const site = record.links?.[0]?.site;
   const { status } = record;
   const waiting = status === 'to_book' && !current;
   const transit = s.mode === 'transit';
@@ -104,14 +103,13 @@ function BookingRow({ segment: s, record, travellers, currencies, direction, num
           {status === 'failed' && <p className="status bad"><b>Not available</b></p>}
           {status === 'skipped' && <p className="status"><b>Not booked</b></p>}
           {status === 'cancelled' && <p className="status"><b>You cancelled this</b></p>}
-          {status === 'to_cancel' && <p className="status bad"><b>Still booked</b><span>Cancel it on {link?.site ?? 'the site you used'} if your new plan leaves it out.</span></p>}
+          {status === 'to_cancel' && <p className="status bad"><b>Still booked</b><span>Cancel it on {site ?? 'the site you used'} if your new plan leaves it out.</span></p>}
         </div>
         <p className="fare">{formatMoney(record.paid ?? s.fareInDisplayCurrency)}<span className={`quote ${record.paid ? 'entered' : s.quote.kind}`}>{record.paid ? 'You paid' : QUOTE_LABEL[s.quote.kind]}</span></p>
       </div>
       {(current || status === 'to_cancel') && (
         <dl className="facts">{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       )}
-      {current && link && <p className="site-note"><b>{link.site}:</b> {link.opens}</p>}
       {adding ? (
         <form className="report" onSubmit={save}>
           <div>
@@ -130,12 +128,7 @@ function BookingRow({ segment: s, record, travellers, currencies, direction, num
         </form>
       ) : (
         <div className="book-actions">
-          {current && (
-            <>
-              <CopyButton details={details} />
-              {other && <SiteLink link={other} className="quiet">{other.sellsTickets === false ? `See route on ${other.site}` : `Try ${other.site} instead`}</SiteLink>}
-            </>
-          )}
+          {current && <CopyButton details={details} />}
           {status === 'to_cancel' && <button type="button" className="secondary" disabled={busy} onClick={() => report({ outcome: 'cancelled' })}>I cancelled this</button>}
           {status === 'marked_booked' && !transit && (
             <button type="button" className="quiet" onClick={edit}>{record.confirmationId || record.paid ? 'Change reference or price paid' : 'Add reference and price paid'}</button>
@@ -159,33 +152,15 @@ type Row = { s: Segment; record: SegmentBooking };
 /** Too soon after the last step to be a new decision. */
 const DOUBLE_CLICK_MS = 1000;
 
-/**
- * The one button that drives the whole run. It opens the site for this step.
- * After that, one press says this step is booked and opens the next site.
- */
-function BookButton({ current: { s, record }, next, opened, busy, onOpened, onReport }: {
-  current: Row; next?: Row; opened: boolean; busy: boolean; onOpened: (segmentId: string) => void; onReport: RowProps['onReport'];
-}) {
+/** One press says that this step is booked, and moves on to the next. */
+function BookButton({ current: { s }, last, busy, onReport }: { current: Row; last: boolean; busy: boolean; onReport: RowProps['onReport'] }) {
   const shownAt = useRef(Date.now());
-  const blocked = () => busy || Date.now() - shownAt.current < DOUBLE_CLICK_MS;
-  const link = record.links?.[0];
-  const site = next?.record.links?.[0];
   const name = MODE_LABEL[s.mode];
-  if (link && !opened) {
-    return <SiteLink link={link} className="primary" blocked={() => busy} onOpen={() => onOpened(s.id)}>{bookLabel(s.mode, link.site)}</SiteLink>;
-  }
   const done = s.mode === 'transit' ? 'Transit is sorted' : `${name} is booked`;
-  const finish = () => {
-    if (next && site) onOpened(next.s.id);
-    onReport(s.id, { outcome: 'booked' });
-  };
   return (
     <>
-      {next && site
-        ? <SiteLink link={site} className="primary two-line" blocked={blocked} onOpen={finish}><span>{done}.</span> {bookLabel(next.s.mode, site.site)}</SiteLink>
-        : <button type="button" className="primary" onClick={() => { if (!blocked()) finish(); }}>{done}. Finish</button>}
+      <button type="button" className="primary" onClick={() => { if (!busy && Date.now() - shownAt.current >= DOUBLE_CLICK_MS) onReport(s.id, { outcome: 'booked' }); }}>{done}{last && '. Finish'}</button>
       <div className="run-links">
-        {link && <SiteLink link={link} className="quiet">Open {link.site} again</SiteLink>}
         <button type="button" className="quiet" disabled={busy} onClick={() => onReport(s.id, { outcome: 'unavailable' })}>{name} is not available</button>
       </div>
     </>
@@ -246,9 +221,8 @@ function Leftovers({ items, busy, onReport }: { items: HeldBooking[]; busy: bool
   );
 }
 
-/** Takes the traveller through the bookings one at a time, flights and trains first, each on its provider's own site. */
+/** The list of what the traveller booked by themselves, for trips from before the checkout. It opens no other site. */
 export function ChecklistView({ booking, busy, error, currencies, onReport, onCheckPrice, onReplan, onNewTrip, onTripDay, ticket, onDelete }: Props) {
-  const [opened, setOpened] = useState(() => openedSteps(booking.id));
   const segments = new Map(booking.itinerary.journeys.flatMap((j) => j.segments.map((s) => [s.id, { s, direction: journeyPrefix(j, booking.itinerary.request) }])));
   // The records are in the order to book them.
   const rows = booking.segments
@@ -262,15 +236,13 @@ export function ChecklistView({ booking, busy, error, currencies, onReport, onCh
   const done = booked === rows.length;
   const current = rows[now];
   const next = rows.find(({ record }, i) => i !== now && record.status === 'to_book');
-  const site = current?.record.links?.[0]?.site;
-  const isOpen = current !== undefined && opened.includes(current.s.id);
 
   return (
     <div className="columns run">
       <div>
         <section className="journey" aria-labelledby="book-title">
           <h2 id="book-title">Your bookings</h2>
-          <p className="route">{ridesLast ? 'Flights and trains first, because they can sell out. Rides come after. ' : ''}The details are here to check or type in on each site.</p>
+          <p className="route">{ridesLast ? 'Flights and trains first, because they can sell out. Rides come after. ' : ''}These are the details of each part.</p>
           {leftovers && <Leftovers items={leftovers} busy={busy} onReport={onReport} />}
           <ol className="book-list">
             {rows.map(({ s, record, direction }, i) => (
@@ -290,20 +262,13 @@ export function ChecklistView({ booking, busy, error, currencies, onReport, onCh
             {failure
               ? `${failure.message} ${held ? 'Look for a new plan before you cancel anything. It keeps what you booked where it can.' : 'You have nothing to cancel.'}`
               : done
-                ? 'Check that each site sent you a confirmation.'
-                : !isOpen
-                  ? 'Opens in a new tab. Come back here afterwards.'
-                  : current!.s.mode === 'transit'
-                    ? `${site} is open in another tab. Continue when you have a ticket, or if you will pay on the day.`
-                    : `${site} is open in another tab. Book there, then come back and continue.`}
+                ? 'Check that each company sent you a confirmation.'
+                : 'Mark each part once you have booked it yourself.'}
           </p>
         </div>
         {current && recheckedOn(current.s) && <PriceRecheck key={current.s.id} bookingId={booking.id} segment={current.s} record={current.record} onCheck={onCheckPrice} />}
         {current && (
-          <BookButton
-            key={`${current.s.id}${isOpen}`} current={current} next={next} opened={isOpen} busy={busy}
-            onOpened={(id) => setOpened(rememberOpened(booking.id, id))} onReport={onReport}
-          />
+          <BookButton key={current.s.id} current={current} last={!next} busy={busy} onReport={onReport} />
         )}
         {failure && <button className="primary" onClick={onReplan} disabled={busy}>{busy ? 'Planning…' : 'Find another option'}</button>}
         {error && <p className="error" role="alert">{error}</p>}

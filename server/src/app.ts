@@ -2,24 +2,27 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { recheckedOn, usesFoundPrice, wholeTrip } from '../../shared/cost.ts';
+import { TEST_CARD_IDS, TEST_CARDS } from '../../shared/testCards.ts';
 import { partyOf, partyProblem } from '../../shared/party.ts';
 import { MAX_LEGS } from '../../shared/trip.ts';
 import type { AppConfig, Booking, DayCheck, Direction, Itinerary, TripRequest } from '../../shared/types.ts';
 import { BookingAgent, keyFor, segmentsOf, servicesToAvoid } from './booking/bookingAgent.ts';
 import type { Accounts } from './account/accounts.ts';
 import { MailError, type Mailer } from './account/mailer.ts';
+import { emailsFor, sendEmails } from './account/checkoutEmails.ts';
 import { accountRoutes, keepTrip, readSession, signedIn, ticketSender } from './account/routes.ts';
 import { checkDaily } from './account/watches.ts';
 import type { Assistant } from './assistant/assistant.ts';
 import { TripActions } from './assistant/tripActions.ts';
+import { payAndBook } from './booking/checkout.ts';
 import { bookingLinks } from './booking/bookingLinks.ts';
-import { firstSite, heldBookings, openChecklist, reportSegment } from './booking/checklist.ts';
+import { heldBookings, openChecklist, reportSegment } from './booking/checklist.ts';
 import { setCardFee, setEnteredFee } from './booking/fees.ts';
 import { flightToCheck, recordPriceCheck } from './booking/priceCheck.ts';
 import { enterDelay, StatusChecker } from './booking/running.ts';
 import { airlineSite, checkAirlinePrices, chooseSeller, enteredPrice, flightsIn, setAirlinePrice } from './booking/sellers.ts';
 import type { TripStore } from './booking/store.ts';
-import { limiter } from './limits.ts';
+import { Counter, limiter } from './limits.ts';
 import { DISPLAY_CURRENCIES } from './data/countries.ts';
 import { airportByCode, timeZoneAt } from './data/world.ts';
 import { GeocoderError, type AddressSearch } from './geocoding/types.ts';
@@ -119,6 +122,15 @@ const bookingRequest = z.object({
   simulateFailureSegmentId: z.string().optional(),
 });
 
+/** The card is one of the app's own test cards, by name. A field with a card number in it is refused, not ignored. */
+const checkoutRequest = z.strictObject({
+  name: travelerDetails.shape.name,
+  card: z.enum(TEST_CARD_IDS, 'Only the test cards work here.'),
+  /** What the page showed, so that nobody agrees to one amount and gets another. */
+  total: z.object({ amountMinor: z.number().int(), currency: z.string() }),
+  locale: z.string().max(40).optional(),
+});
+
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 const assistantMessage = z.object({
@@ -193,14 +205,14 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
     if (!(await isPrivate(await store.booking(req.params.id as string), res))) next();
   });
 
+  const checkout = bookingMode === 'links' && accounts !== undefined && mailer !== undefined;
+  /** Each checkout sends several emails, so there are few in a day for one account. */
+  const checkouts = new Counter(10, 86_400_000);
+
   const statusChecker = flightStatus && new StatusChecker(flightStatus);
 
   const forWeb = (plain: Itinerary): Itinerary => {
-    const itinerary: Itinerary = { ...plain, ...(planner.canCompareWeek(plain) ? { weekPrices: true } : {}), ...(planner.canStopOver(plain) ? { stopovers: true } : {}) };
-    return bookingMode === 'links' ? {
-      ...itinerary, firstSite: firstSite(itinerary, { uberClientId }),
-      flightLinks: Object.fromEntries(flightsIn(itinerary).map((s) => [s.offerId, bookingLinks(s, { party: partyOf(itinerary.request) })])),
-    } : itinerary;
+    return { ...plain, ...(planner.canCompareWeek(plain) ? { weekPrices: true } : {}), ...(planner.canStopOver(plain) ? { stopovers: true } : {}) };
   };
 
   /** The itinerary, if it can still be changed. Otherwise says why not. */
@@ -221,6 +233,7 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
       liveFlights,
       airlinePrices: airlinePrices !== undefined && bookingMode === 'links',
       bookingMode,
+      checkout,
       flightStatus: flightStatus?.name ?? null,
       assistant: assistant !== undefined,
       retentionDays: retentionDays ?? null,
@@ -428,6 +441,63 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
       return store.saveBooking(booking);
     });
     res.status(202).json(booking);
+  });
+
+  /**
+   * The simulated checkout. It takes one of the app's own test cards, books every part with the pretend providers and
+   * emails the results to the account's own address. Nothing is saved until the outcome is known.
+   */
+  app.post('/api/itineraries/:id/checkout', limit('account'), async (req, res) => {
+    if (!checkout || !accounts || !mailer) return fail(res, 404, 'NOT_FOUND', 'The simulated checkout is not set up.');
+    const user = signedIn(res);
+    if (!user) return fail(res, 401, 'SIGN_IN', 'Sign in to check out. The emails go to your account’s address.');
+    if (!user.confirmed) return fail(res, 403, 'NOT_CONFIRMED', 'Confirm your email address first.');
+    const given = checkoutRequest.parse(req.body);
+    const id = req.params.id as string;
+    const existing = await store.bookingFor(id);
+    // Pressing Pay twice pays once.
+    if (existing?.payment && await accounts.ownerOf(existing.id) === user.id) return void res.json(existing);
+    const itinerary = await changeable(id, res);
+    if (!itinerary) return;
+    if (itinerary.held) return fail(res, 409, 'NOT_ALLOWED', 'Part of this trip is really booked, so it cannot go through a simulated checkout.');
+    const { totalFare } = itinerary;
+    if (given.total.amountMinor !== totalFare.amountMinor || given.total.currency !== totalFare.currency) {
+      return fail(res, 409, 'PRICE_CHANGED', 'The total has changed since this page was opened. Go back to the trip to see it.');
+    }
+    const card = TEST_CARDS.find((c) => c.id === given.card)!;
+    if (card.outcome === 'declined') return fail(res, 402, 'CARD_DECLINED', 'The test card was declined, as it is meant to be. Use another one.', 'number');
+    if (checkouts.take(user.id)) return fail(res, 429, 'TOO_MANY', 'You made 10 test payments today. Try again tomorrow.');
+    const booking = await payAndBook(agent, itinerary, { name: given.name, email: user.email }, card);
+    if (booking.status === 'confirmed') booking.emails = emailsFor(booking, given.locale);
+    // Two presses at the same moment both get here, and only the first one counts.
+    const first = await store.bookingFor(id);
+    if (first) return void (await isPrivate(first, res) || res.json(first));
+    try {
+      await keepTrip(accounts, store, user, booking);
+    } catch (error) {
+      const other = await store.bookingFor(id);
+      await accounts.removeTrip(booking.id);
+      if (!other) throw error;
+      return void (await isPrivate(other, res) || res.json(other));
+    }
+    // The payment stands without its emails, and the page can send them again.
+    await sendEmails(booking, user.email, (m) => mailer.send(m), given.locale).catch((error: unknown) => console.error('Not every checkout email was sent.', (error as Error).message));
+    await store.saveBooking(booking);
+    res.status(201).json(booking);
+  });
+
+  /** Sends the checkout emails that did not go out. */
+  app.post('/api/bookings/:id/checkout-emails', limit('account'), async (req, res) => {
+    const { locale } = z.object({ locale: z.string().max(40).optional() }).parse(req.body ?? {});
+    const booking = await store.booking(req.params.id as string);
+    const user = signedIn(res);
+    if (!mailer || !user || !booking?.emails) return fail(res, 404, 'NOT_FOUND', 'There are no emails to send for this trip.');
+    try {
+      await sendEmails(booking, user.email, (m) => mailer.send(m), locale);
+    } finally {
+      await store.saveBooking(booking);
+    }
+    res.json(booking);
   });
 
   app.get('/api/bookings/:id', async (req, res) => {

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
-import { partyOf, partyText } from '../../shared/party.ts';
 import { goesTo, journeyName, tripKey } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
-import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
+import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
 import { BookingForm } from './BookingForm.tsx';
 import { BookingView } from './BookingView.tsx';
+import { CheckoutView } from './CheckoutView.tsx';
 import { ChecklistView } from './ChecklistView.tsx';
 import { Explore } from './Explore.tsx';
 import { FlightResults, flightInShort, Stepper } from './FlightResults.tsx';
@@ -15,7 +15,6 @@ import { Helper } from './Helper.tsx';
 import { JourneyView } from './JourneyView.tsx';
 import { PriceTracker, watchOf } from './PriceTracker.tsx';
 import { ReachMap } from './ReachMap.tsx';
-import { rememberOpened } from './sites.tsx';
 import { RouteMap, TripSummary, WorldMap } from './TripHeader.tsx';
 import { TicketEmail } from './TicketEmail.tsx';
 import { TripDay } from './TripDay.tsx';
@@ -136,6 +135,8 @@ export function App() {
   const keepPlace = useRef(false);
   const [watches, setWatches] = useState<PriceWatch[]>([]);
   const [asking, setAsking] = useState<Asking | null>(null);
+  /** The simulated checkout is on screen, for the itinerary with this ID. */
+  const [paying, setPaying] = useState<string>();
   const results = useRef<HTMLDivElement>(null);
 
   /** Resolves with the account once the traveller is signed in, or with undefined when they would rather not. */
@@ -204,7 +205,7 @@ export function App() {
   }, [toCheck]);
 
   // Bring a new itinerary or booking into view.
-  const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}`);
+  const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}${paying === itinerary.id ? 'pay' : ''}`);
   useEffect(() => {
     const stay = keepPlace.current;
     keepPlace.current = false;
@@ -270,13 +271,14 @@ export function App() {
   });
   const book = (simulateFailureSegmentId?: string) => attempt(async () => {
     const started = await startBooking({ itineraryId: itinerary!.id, ...(config?.bookingMode === 'simulate' ? { traveler, simulateFailureSegmentId } : {}) });
-    const first = started.segments.find((r) => r.status === 'to_book');
-    // Book trip has just opened this one's site.
-    if (itinerary!.firstSite && first) rememberOpened(started.id, first.segmentId);
     setBooking(started);
     setDay(false);
     setUrl(started.id);
     save(TRIP_KEY, started.id);
+  });
+  const openCheckout = () => attempt(async () => {
+    const who = account?.confirmed ? account : await askToSignIn(account ? 'confirm' : 'sign-in', 'Sign in to check out. The confirmation and tickets are emailed to your account’s address.', true);
+    if (who?.confirmed) setPaying(itinerary!.id);
   });
   /** Plans a trip that was not typed into the form, so the form has to catch up. */
   const planOther = (request: TripRequest, start?: string) => {
@@ -361,7 +363,7 @@ export function App() {
           {!booking && !itinerary && !accountPage && (
             <>
               <p className="headline">Plan the whole trip, door to door</p>
-              <p className="lede">Cabs, trains and flights between two addresses, and where to book each one.</p>
+              <p className="lede">Cabs, trains and flights between two addresses, with one total for all of it.</p>
             </>
           )}
           {!booking && itinerary && <TripSummary request={replanning ?? itinerary.request} editing={editing} onEdit={() => setEditing(!editing)} />}
@@ -415,7 +417,19 @@ export function App() {
             onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))}
           />
         ) : booking ? (
-          <BookingView booking={booking} ticket={ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))} onNewTrip={newTrip} />
+          <BookingView booking={booking} emailMode={config?.email ?? null} onSendEmails={() => void attempt(async () => setBooking(await sendCheckoutEmails(booking.id)))} ticket={booking.payment ? undefined : ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))} onNewTrip={newTrip} />
+        ) : itinerary && paying === itinerary.id && account ? (
+          <CheckoutView
+            itinerary={itinerary} email={account.email} outbox={config?.email === 'outbox'} busy={busy} error={error} onClearError={() => setError(null)}
+            onBack={() => { setError(null); setPaying(undefined); }}
+            onPay={(name, card) => void attempt(async () => {
+              const paid = await checkOut(itinerary.id, { name, card, total: itinerary.totalFare });
+              setPaying(undefined);
+              setDay(false);
+              setBooking(paid);
+              setUrl(paid.id);
+            })}
+          />
         ) : itinerary ? (
           <>
             {!replanning && itinerary.avoidedServices.length > 0 && (
@@ -463,14 +477,12 @@ export function App() {
                   {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
                   onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
                   onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
-                  prices={!config || !itinerary.flightLinks ? undefined : {
-                    links: itinerary.flightLinks, currencies: config.currencies, currency: itinerary.request.currency, checking, travellers: partyText(partyOf(itinerary.request)),
-                    onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
-                    onPrice: (offerId, price) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { price }))),
+                  prices={!config ? undefined : {
+                    checking, onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
                   }} />)}</div>
                 <BookingForm
                   key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
-                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book}
+                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book} onCheckout={config?.checkout && !itinerary.held ? () => void openCheckout() : undefined}
                   onCosts={(change) => void attempt(async () => {
                     setItinerary(await changeCosts(itinerary.id, change));
                     if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));
@@ -487,7 +499,7 @@ export function App() {
           onAccount={setAccount} onDone={asking.finish} onClose={() => asking.finish(account ?? undefined)}
         />
       )}
-      {config && !accountPage && (booking ? booking.mode === 'links' : itinerary) && (
+      {config && !accountPage && (booking ? booking.mode === 'links' : itinerary && paying !== itinerary.id) && (
         <Helper
           trip={booking ? { booking } : { itinerary: itinerary! }} typed={config.assistant} busy={busy}
           onAction={async (action) => {
@@ -522,11 +534,11 @@ export function App() {
               Each fare says how it was worked out.{config.bookingMode === 'simulate' && ' Bookings are simulated.'}
             </p>
           )}
-          <p>Addresses: {config.geocoder.attribution}. Usual flight times: ADSB.lol contributors, under the Open Database License. Times are local to each place.</p>
+          <p>Addresses: {config.geocoder.attribution}, OpenStreetMap data under the Open Database License. Usual flight times: ADSB.lol contributors, under the Open Database License. Times are local to each place.</p>
           <details className="privacy">
             <summary>What is kept about you</summary>
             <p>
-              A trip is saved on this app’s server once you start booking: its places, dates, prices, and what you type about each booking. It holds no name, card or passport.
+              A trip is saved on this app’s server once you check out: its places, dates and prices, the name you type and your account’s email address. The checkout is a simulation that takes test cards only, and no card number is sent or kept.
               {config.bookingMode === 'simulate' && ' With test bookings it also holds the name and email you type.'}
               {config.retentionDays ? ` It is deleted ${config.retentionDays} days after the trip, or when you press Delete this trip.` : ' It stays until you press Delete this trip.'}{' '}
               {config.accounts ? 'A trip saved to an account opens only for that account. Anyone with the link can open any other trip.' : 'Anyone with the link to a trip can open it.'}

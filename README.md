@@ -1,6 +1,6 @@
 # Door to Door
 
-Plans a trip between any two street addresses, chains the cabs, transit, trains and flights it needs, and opens the right site to book each one.
+Plans a trip between any two street addresses, chains the cabs, transit, trains and flights it needs, and takes the whole trip through one simulated checkout.
 
 **Stack:** TypeScript throughout. Node and Express for the API, React and Vite for the web app, Vitest for tests. One language lets both sides share the itinerary types in `shared/types.ts`.
 
@@ -16,7 +16,7 @@ Plans a trip between any two street addresses, chains the cabs, transit, trains 
 | Transit prices | Published fares in New York, Dallas, London, Paris, Bengaluru and Chennai, estimates elsewhere | Same |
 | Train prices and times | Real operators, estimated fares and times | Same |
 | Exchange rates | Live, updated daily | Saved rates |
-| Bookings | You book on each provider's own site and mark it in the app | Same |
+| Payment and bookings | **Simulated.** Test cards only, nothing is charged and no company is told | Same |
 
 Every fare in the app is marked **Live price**, **Published rate** or **Estimate**, and its details say how it was worked out. Addresses, airports, coastlines and time zones are real. Road distances and transit coverage are estimates.
 
@@ -54,7 +54,7 @@ With `google`, a one-way trip uses one search, sometimes two.
 
 Each flight shows the price it was found at beside the airline's own, with the difference (`booking/sellers.ts`). The total follows the site you choose to book on. No airline offers its fares to every app, and airline websites block programs that read them, so there are three ways to get the airline's price:
 
-- **By hand, the default.** Open the airline's site from the flight, then enter the price you see. Until then it says "Not checked".
+- **Without a key, the default.** The flight keeps the live Kiwi.com price, and there is nothing to compare it with.
 - **By itself, with `DUFFEL_ACCESS_TOKEN`.** Airlines sell their own fares through [Duffel](https://duffel.com), so this is the closest to the airline's price, with its bags, refund and change rules (`providers/live/duffelPrices.ts`). One search covers every flight on the route that day. It needs a live token, for which Duffel checks who you are, and [searches cost money](https://duffel.com/pricing) when few lead to orders. The app refuses the made-up prices of a test token. Tested only against answers shaped like Duffel's documentation.
 - **By itself, with `SERPAPI_API_KEY`.** The app reads the airline's entry in Google Flights' [booking options](https://serpapi.com/google-flights-booking-options) for exactly those flight numbers and dates (`providers/live/airlinePrices.ts`). It uses one search per flight on offer, so up to three each way. The [free plan](https://serpapi.com/pricing) of 250 a month covers about 80 one-way trips. This was tested only against answers shaped like SerpApi's documentation. With both keys, Duffel is asked first.
 
@@ -85,7 +85,7 @@ A bare city name, such as "Dallas", stands for its airport, so the trip starts o
 
 If no mode works, the error says why each one was ruled out.
 
-Each flight comes with two or three to choose from (`planner/flightChoice.ts`): the cheapest, the fastest, one on a single airline, which can be booked on that airline's own site, and the one with the fewest stops if there is room. All leave on the same day. A flight that wins twice is shown once with both labels, and spare places go to the best flight overall and to flights at other times. The one selected first has the best mix of fare, arrival time, stops and distance to the airports. **Choose** rebuilds the cabs or transit at each end, the waits and the total. On a round trip, a flight that would land too late for the return is left out.
+Each flight comes with two or three to choose from (`planner/flightChoice.ts`): the cheapest, the fastest, one on a single airline, and the one with the fewest stops if there is room. All leave on the same day. A flight that wins twice is shown once with both labels, and spare places go to the best flight overall and to flights at other times. The one selected first has the best mix of fare, arrival time, stops and distance to the airports. **Choose** rebuilds the cabs or transit at each end, the waits and the total. On a round trip, a flight that would land too late for the return is left out.
 
 The rules prefer transit for most local hops, so each transit segment also carries a cab for the same hop, up to the cab distance limit. Where the rules pick a cab, the segment says why if transit was not possible, and carries transit when any runs later or nearby, such as the first train of the morning. **Switch to cab** or **Switch to transit** swaps it in and works out the times, waits and total again (`planner/journeys.ts`). Either one gets there in time for the same train or flight, so nothing else moves. A plan made again after a failed booking keeps the switch.
 
@@ -145,7 +145,7 @@ Each journey with a flight has three short guides, all worked out in the browser
 
 - **Best window** follows the sun and about 60 landmarks along the shortest route (`shared/seatSide.ts`, `shared/landmarks.ts`). The real route and the weather can differ.
 - **When you land** gives the light, the body's clock and whether transit still runs (`shared/landing.ts`). Hours are the city's own where `data/tariffs.ts` has them, and otherwise assumed.
-- **Jet lag** plans sleep, light and coffee around the flights (`shared/jetLag.ts`). The rates and timings come from CDC's Yellow Book, linked on the page. It leaves out medicines and is not medical advice.
+- **Jet lag** plans sleep, light and coffee around the flights (`shared/jetLag.ts`). The rates and timings come from CDC's Yellow Book, named on the page. It leaves out medicines and is not medical advice.
 
 ### Race your routes
 
@@ -157,7 +157,7 @@ On the first screen, **How far can I get?** takes a start, a budget and a time, 
 
 ### If the airline is late or cancels
 
-Every flight shows what the rules make the airline pay or refund, before it is booked, and trip day works out what may be due for the delay entered (`data/passengerRights.ts`, `shared/rights.ts`). It knows four sets of rules, checked on 27 December 2026 on the official pages it links to: the EU's (with Iceland, Norway and Switzerland), the UK's, Canada's, and US refunds. Others, such as India's, are not in it, and the app then says that it found none.
+Every flight shows what the rules make the airline pay or refund, before it is booked, and trip day works out what may be due for the delay entered (`data/passengerRights.ts`, `shared/rights.ts`). It knows four sets of rules, checked on 27 December 2026 on the official pages it names: the EU's (with Iceland, Norway and Switzerland), the UK's, Canada's, and US refunds. Others, such as India's, are not in it, and the app then says that it found none.
 
 - Flights on one ticket count as one trip. Separate tickets are looked at one by one.
 - Into the EU or UK from elsewhere, the airline's home country matters. Airlines are listed in that file. One that is missing gives too little, not too much.
@@ -166,7 +166,7 @@ Every flight shows what the rules make the airline pay or refund, before it is b
 
 ### Changes and borders
 
-Each change of plane is checked for an overnight wait, airlines that do not usually sell each other's flights, and another country's passport control (`planner/stopChecks.ts`). The app never says whether a visa is needed, because that depends on the passport and changes often. It links to the official page for the US, UK, Canada and the Schengen area, and to IATA's Travel Centre elsewhere (`data/borders.ts`, checked on 26 December 2026). No free source gives terminals ahead of time, so it says to check them.
+Each change of plane is checked for an overnight wait, airlines that do not usually sell each other's flights, and another country's passport control (`planner/stopChecks.ts`). The app never says whether a visa is needed, because that depends on the passport and changes often. It names the official page for the US, UK, Canada and the Schengen area, and to IATA's Travel Centre elsewhere (`data/borders.ts`, checked on 26 December 2026). No free source gives terminals ahead of time, so it says to check them.
 
 ### What the total includes
 
@@ -184,7 +184,7 @@ Each change of plane is checked for an overnight wait, airlines that do not usua
 
 Nobody has to sign in to plan or book. Signing in keeps two lists under **My trips** (`web/src/AccountPage.tsx`):
 
-- **Tickets.** Every trip from the moment you press Book trip, with its references and prices. A saved trip opens only for its own account. **Save to my account** takes in a trip booked before signing in.
+- **Tickets.** Every trip that you checked out, with its references and prices. A saved trip opens only for its own account. **Save to my account** takes in a trip booked before signing in.
 - **Searches.** The last 100 trips planned, with what each cost. The same search counts once.
 
 It is email and password (`server/src/account/`). Passwords are hashed with scrypt, the session cookie cannot be read by the page, and only hashes of sessions and codes are stored. Codes have eight digits, last 15 minutes and allow five tries. Accounts live in `data/accounts.db`, or in `DATABASE_FILE` when that is set. On Vercel they are in the Turso database.
@@ -220,29 +220,32 @@ Airports are searched within 150 km, then 350 km. Time allowed at the airport is
 
 To change a number, edit `thresholds.ts` or set an environment variable: `walkMaxKm` is `RULE_WALK_MAX_KM`.
 
-## Booking on each provider's site
+## Checkout
 
-**Book trip** goes through the segments one at a time. Flights and trains come first, because they can sell out or go up in price, then cabs and transit in the order of travel. It opens the first site in a new tab (`booking/bookingLinks.ts`). When you come back, the same button marks that part as booked and opens the next site. It never presses itself, because the app cannot tell whether you bought anything, and browsers block tabs that open without a click.
+**Check out** opens a payment page inside the app. The app links to no other website. The page lists every part with its price and where that price comes from, and one grand total.
 
-When a flight with a live price is next, the app looks that price up again (`booking/priceCheck.ts`) on Kiwi.com or, if you book at the airline's live price, from the airline, and says if it stayed, changed or is no longer listed. A change moves the trip's total. The traveller can ask again at any time, at most once a minute. After booking, they can add the reference and what they paid, which then replaces the app's own price.
+It is a simulation. It takes only the test card numbers that payment companies publish (`shared/testCards.ts`), so visitors cannot pay by mistake. The browser compares what is typed with that list and sends the server the card's name, never a number. One of the cards is always declined.
 
-| Segment | Opens | Filled in |
-| --- | --- | --- |
-| Flight, one airline | The airline's own site, or Kiwi.com if that site's links cannot carry the trip | Route, date and travellers. You pick the flight number the app shows |
-| Flight, mixed airlines | That trip on Kiwi.com, which sells it in one go | Flights, date, travellers |
-| Cab | Uber in the 74 countries where it runs, else cab companies near the pickup on Google Maps | Pickup and drop-off. Uber's link has no date or time |
-| Transit | Ticket or fare page in New York, London, Paris, Dallas, Chennai and Bengaluru, and the route on Google Maps | Only the route |
-| Train | The operator's site | Stations, date and time on Deutsche Bahn within Germany. Nothing elsewhere |
+1. The server checks that the total is still the one on screen (`server/src/booking/checkout.ts`).
+2. The booking agent books each part with pretend providers. If one fails, it cancels the others and the payment is voided.
+3. The emails go out one by one (`server/src/account/checkoutEmails.ts`): the payment, the whole trip, and one for each part. Each says it is a test in its subject and at its top. If one does not go out, the page offers to send the rest again.
 
-No airline publishes a link that opens one chosen flight, so the app opens the closest page that worked (`data/airlineSites.ts`), checked on 26 December 2026:
+It needs an account with a confirmed address, because the emails go only there. An account can make 10 test payments a day.
 
-- **Lists that day's flights:** Qatar Airways, Emirates, Etihad, United, Virgin Atlantic, Alaska, JetBlue, Frontier, Ryanair and Wizz Air. American should too, but asked the test browser to prove it was not a robot.
-- **Fills in the search form:** Delta, KLM, Air France, Lufthansa, SWISS and Austrian. The Lufthansa group's form can change the departure airport to its own default, such as New York, unless the link also gives the airport's name, so it does.
-- **Opens with nothing filled in:** every other airline, including British Airways and Cathay Pacific. When a live price came from Kiwi.com, its page for that exact flight comes first instead.
+To take real money you need a payment company, and contracts with sellers such as Duffel for flights.
 
-Uber's website, the Google Maps cab search, airlines and Deutsche Bahn publish no link format for this, so those links may stop filling things in. Add sites in `data/airlineSites.ts` and `data/bookingSites.ts`.
+### Checking one trip from start to end
 
-The app cannot see what you buy elsewhere, so a segment counts as booked only when you mark it (`booking/checklist.ts`). If you mark one as not available, the app stops the rest, lists what you may need to cancel, and offers a new plan. Booking the new plan carries on from the parts it still uses, and lists the ones it does not. It cannot cancel anything on another site. It asks for no name, and an email address only for an account. Opening a cab or route link sends those two addresses to Uber or Google.
+```sh
+npm run check:trip                              # saves the emails in data/check
+npm run check:trip -- --send you@example.com    # sends them, with the mail settings in .env
+```
+
+`scripts/check-trip.ts` runs 7575 Frankford Rd, Dallas, to Appaswamy Trellis, Chennai: one way on 1 February 2027, one adult, one cabin and two checked bags, cab and flight. It looks up live fares, tries the declined card, pays with a test card, and stops with an error if the bags, the total or the emails are not right. `--from`, `--to`, `--date`, `--start`, `--cabin-bags` and `--checked-bags` change the trip.
+
+### Trips booked by hand
+
+Trips saved before there was a checkout keep their list, where the traveller marks what they booked (`booking/checklist.ts`). It opens no other site.
 
 ## Booking helper
 
@@ -323,8 +326,7 @@ Candidates: Duffel for flights, because it sells tickets as well as searching. A
 - `GET /api/health` answers `{"ok":true}`, for whatever watches the server.
 - If the server stops part-way through a booking, that booking is marked `needs_attention` on restart.
 - Trips are for up to 9 adults and children, plus infants on laps. Flight sources price the whole party. Trains and transit count an adult fare for each person with a seat, without child discounts, and cabs count one car for every four people (`planner/party.ts`). Estimated flights add 10% of an adult fare for each infant, which is a rough guide.
-- Airline links were checked in a browser for one adult only. For more people the app asks the traveller to check or set the number on the site.
-- Payment and seat choice are not handled, and visa rules are only linked to.
+- Payment is only simulated, seat choice is not handled, and visa rules are named but not checked.
 - Water crossings use a coastline map and a list of bridges in `server/src/data/groundLinks.ts`. A routing API would be more exact.
 
 ## Data credits

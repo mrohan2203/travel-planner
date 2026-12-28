@@ -1,5 +1,6 @@
+import type { TestCardId } from '../../shared/testCards.ts';
 import type { AirportSpots } from '../../shared/flightPath.ts';
-import type { Account, AppConfig, AssistantAnswer, Booking, DayCheck, Direction, FlightDetails, Bags, GeocodeResult, Itinerary, Joiner, PriceWatch, Reach, Rival, SavedSearch, SavedTrip, SegmentReport, Stopovers, Traveler, TripRequest, WeekPrices } from '../../shared/types.ts';
+import type { Account, AppConfig, AssistantAnswer, Booking, DayCheck, Direction, FlightDetails, Bags, GeocodeResult, Itinerary, Joiner, Money, PriceWatch, Reach, Rival, SavedSearch, SavedTrip, SegmentReport, Stopovers, Traveler, TripRequest, WeekPrices } from '../../shared/types.ts';
 
 /** What the traveller says about a step. `paid` is typed in whole units, such as 548.20. */
 export type StepReport = Omit<SegmentReport, 'paid'> & { paid?: { amount: number; currency: string } };
@@ -75,12 +76,17 @@ export const getFlightDetails = (itineraryId: string, direction: Direction, offe
 /** Builds the journey around any flight of the full list. */
 export const pickFlight = (itineraryId: string, direction: Direction, offerId: string, bags?: Bags) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/pick`, { body: { direction, offerId, bags } });
-/** Picks the site to book a flight on, or records the price seen on the airline's site. */
-export const changeFlight = (itineraryId: string, offerId: string, change: { site: string } | { price: { amount: number; currency: string } | null }) =>
+/** Picks which of two known prices for a flight the total uses. */
+export const changeFlight = (itineraryId: string, offerId: string, change: { site: string }) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/flights/${encodeURIComponent(offerId)}`, { body: change });
 export const checkAirlinePrices = (itineraryId: string) => call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/airline-prices`, { body: {} });
 export const startBooking = (body: { itineraryId: string; traveler?: Traveler; simulateFailureSegmentId?: string }) =>
   call<Booking>('/bookings', { body });
+/** Pays with a test card and books every part as a simulation. `card` is the name of a test card, never a number. */
+export const checkOut = (itineraryId: string, body: { name: string; card: TestCardId; total: Money }) =>
+  call<Booking>(`/itineraries/${encodeURIComponent(itineraryId)}/checkout`, { body: { ...body, locale: navigator.language } });
+/** Sends the checkout emails that did not go out. */
+export const sendCheckoutEmails = (bookingId: string) => call<Booking>(`/bookings/${encodeURIComponent(bookingId)}/checkout-emails`, { body: { locale: navigator.language } });
 export const getBooking = (id: string) => call<Booking>(`/bookings/${encodeURIComponent(id)}`);
 /** Tells the app what happened on the other site. */
 export const reportSegment = (bookingId: string, segmentId: string, report: StepReport) =>

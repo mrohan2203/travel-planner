@@ -1,7 +1,7 @@
 /** What a plan does not usually say about a flight: which window, what the landing is like, and when to sleep. */
 import { useState } from 'react';
 import { flownLegs } from '../../shared/flightPath.ts';
-import { JET_LAG_SOURCE, jetLag, USUAL_SLEEP, type JetLagPlan, type SleepHabit } from '../../shared/jetLag.ts';
+import { jetLag, USUAL_SLEEP, type JetLagPlan, type SleepHabit } from '../../shared/jetLag.ts';
 import { landing, lightAt, type Landing, type Light } from '../../shared/landing.ts';
 import { seatSide, type SeatAdvice, type Sight } from '../../shared/seatSide.ts';
 import { DAY, MINUTE } from '../../shared/sky.ts';
@@ -142,7 +142,7 @@ function LagPlan({ plan, from, to, habit, onHabit }: { plan: JetLagPlan; from: P
           </div>
         </>
       )}
-      <p className="small">General guidance from <a href={JET_LAG_SOURCE} target="_blank" rel="noreferrer">CDC’s advice on jet lag</a>, not medical advice. Ask a doctor first if you take medicines or have a sleep or heart condition.</p>
+      <p className="small">General guidance from CDC’s advice on jet lag, not medical advice. Ask a doctor first if you take medicines or have a sleep or heart condition.</p>
     </>
   );
 }

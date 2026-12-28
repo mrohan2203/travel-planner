@@ -58,7 +58,7 @@ function Trips({ trips, onOpen }: { trips: SavedTrip[]; onOpen: (id: string) => 
           <p>
             <b>{t.from} to {t.to}</b>
             <span>
-              {formatDate(t.departAt, t)}{t.tripType === 'round-trip' ? ', round trip' : t.tripType === 'multi-city' && ', multi-city'}, {t.failed ? 'one part is not available' : t.booked === t.parts ? 'all booked' : `${t.booked} of ${t.parts} booked`}
+              {formatDate(t.departAt, t)}{t.tripType === 'round-trip' ? ', round trip' : t.tripType === 'multi-city' && ', multi-city'}, {t.test ? 'test booking' : t.failed ? 'one part is not available' : t.booked === t.parts ? 'all booked' : `${t.booked} of ${t.parts} booked`}
             </span>
           </p>
           {t.booked > 0 && <p className="saved-price">{formatMoney(t.total)}</p>}

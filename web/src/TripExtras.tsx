@@ -123,7 +123,7 @@ export const stopWarnings = ({ overnight, separateTickets, border }: StopCheck):
 ];
 
 const Official = ({ link }: { link: BorderNote['link'] }) => (
-  <a href={link.url} target="_blank" rel="noreferrer">{link.label}<span className="sr-only"> (opens a new tab)</span></a>
+  <span className="source">Source: {link.label}.</span>
 );
 
 /** Changes of plane and borders to check before booking. The app points to the rules and never decides them. */

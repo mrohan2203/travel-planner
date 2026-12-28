@@ -82,7 +82,7 @@ export function Helper({ trip, typed, busy, onAction, onAnswer }: {
         <button type="button" className="quiet" onClick={close}>Close</button>
       </header>
       <div className="helper-log" role="log">
-        {!log.length && <p className="small">Ask about this trip. You book and pay on each site yourself.</p>}
+        {!log.length && <p className="small">Ask about this trip. It cannot pay or book for you.</p>}
         {log.map((entry, i) => (
           <div key={i} className={entry.from === 'you' ? 'said mine' : 'said'}>
             {entry.text && <p>{entry.text}</p>}

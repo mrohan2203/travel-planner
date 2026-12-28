@@ -253,7 +253,7 @@ function describeOffer(s: PricedOffer) {
     ...(s.flights ? { flights: s.flights.map((f) => ({ number: f.number ?? 'not known', airline: f.airline, from: f.from.code, to: f.to.code, leaves: f.departLocal, arrives: f.arriveLocal })), one_ticket: s.oneTicket ?? 'not known' } : {}),
     ...(s.bagsMissing ? { bags: 'The bags asked for are not in this price.' } : {}),
     ...(s.sellers ? { prices_by_site: s.sellers.map((x) => ({ site: x.site, price: amount(x.fareInDisplayCurrency), price_kind: PRICE_KIND[x.quote.kind], ...(x.includes ? { includes: x.includes } : {}) })) } : {}),
-    ...(s.stops ? { stops: s.stops.map((x) => ({ airport: x.code, minutes: x.minutes, overnight: x.overnight, separate_tickets: x.separateTickets, ...(x.border ? { border: x.border.text, official_page: x.border.link.url } : {}) })) } : {}),
-    ...(s.entry ? { entry: s.entry.text, official_page: s.entry.link.url } : {}),
+    ...(s.stops ? { stops: s.stops.map((x) => ({ airport: x.code, minutes: x.minutes, overnight: x.overnight, separate_tickets: x.separateTickets, ...(x.border ? { border: x.border.text, source: x.border.link.label } : {}) })) } : {}),
+    ...(s.entry ? { entry: s.entry.text, source: s.entry.link.label } : {}),
   };
 }

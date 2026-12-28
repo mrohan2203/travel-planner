@@ -69,7 +69,6 @@ describe('comparing with the airline', () => {
 
     const kiwi = (await change(virgin, { site: 'Kiwi.com' })).body as Itinerary;
     expect(kiwi.totalFare).toEqual(plan.totalFare);
-    expect(kiwi.flightLinks![virgin.offerId]!.map((l) => l.site)).toEqual(['Kiwi.com', 'Virgin Atlantic']);
     const removed = (await change(virgin, { price: null })).body as Itinerary;
     expect(find(removed, virgin).sellers).toHaveLength(1);
 

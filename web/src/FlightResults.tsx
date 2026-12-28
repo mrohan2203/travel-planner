@@ -291,7 +291,7 @@ function FlightPanel({ itinerary, journey, flight, busy, error, onPick, onClose 
         <p className="small" role="status">
           {problem ? <>{problem} <button type="button" className="quiet" onClick={() => setTries(tries + 1)}>Try again</button></>
             : !details ? 'Looking up prices with more bags…'
-              : <Fragment>{details.incomplete && 'Some prices with more bags did not load. '}Seat choice, changes and refunds are up to the airline. You see its rules before you pay on its site.</Fragment>}
+              : <Fragment>{details.incomplete && 'Some prices with more bags did not load. '}Seat choice, changes and refunds are up to the airline.</Fragment>}
         </p>
         {error && <p className="error" role="alert">{error}</p>}
       </div>

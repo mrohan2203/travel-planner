@@ -813,3 +813,34 @@ footer { padding-block: 1rem 1.25rem; font-size: 0.9rem; color: var(--ink-soft);
   .paper .point { break-before: page; }
   .race { display: none; }
 }
+
+/* The simulated checkout */
+.checkout > .back { margin: 0 0 0.75rem -0.9rem; }
+.checkout-summary { padding: 1.5rem; border: 1px solid var(--rule); border-radius: 0.75rem; background: var(--card); }
+.checkout-summary ul { margin: 1rem 0 0; padding: 0; list-style: none; }
+.checkout-summary li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.9rem; padding: 1rem 0; border-top: 1px solid var(--rule); }
+.checkout-summary h3 { font-size: 1.05rem; }
+.checkout-summary h3 span { font-weight: 400; }
+.checkout-summary li p { font-size: 0.95rem; color: var(--ink-soft); }
+.checkout-summary li .fare { color: var(--ink); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.checkout-summary .quote { display: block; font-size: 0.85rem; font-weight: 400; color: var(--ink-soft); }
+.checkout-summary .quote.live { color: var(--good); }
+.checkout-summary dl { padding-top: 1rem; border-top: 1px solid var(--rule); }
+.checkout-summary dl div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0; }
+.checkout-summary dt { color: var(--ink-soft); }
+.checkout-summary dd { font-variant-numeric: tabular-nums; }
+.checkout-summary .grand { margin-top: 0.4rem; font-size: 1.3rem; font-weight: 600; }
+.checkout-summary .grand dt { color: inherit; }
+.checkout .panel .notice { margin: 0.9rem 0 0; }
+.card-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.test-cards p { font-size: 0.875rem; font-weight: 500; color: var(--ink-soft); }
+.test-cards ul { margin: 0; padding: 0; list-style: none; }
+.test-cards .quiet { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.75rem; align-items: center; width: 100%; padding: 0; text-align: left; }
+.test-cards code { font-size: 0.85rem; font-weight: 400; color: var(--ink-soft); }
+.checkout-emails { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.checkout-emails h3 { font-size: 1rem; overflow-wrap: anywhere; }
+.checkout-emails ul { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.checkout-emails li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0; }
+.checkout-emails .sent { color: var(--good); white-space: nowrap; }
+.checkout-emails .unsent { color: var(--bad); white-space: nowrap; }
+.checkout-emails .secondary { width: 100%; margin-top: 0.75rem; }

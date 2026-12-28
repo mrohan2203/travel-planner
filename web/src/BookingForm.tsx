@@ -6,13 +6,12 @@ import type { FieldError } from './TripForm.tsx';
 import { formatTotal, MODE_LABEL } from './format.ts';
 import { SaveShare } from './SaveShare.tsx';
 import { TrueTotal, type CostChange } from './TrueTotal.tsx';
-import { SiteLink } from './sites.tsx';
 
 interface Props {
   itinerary: Itinerary;
   traveler: Traveler;
   onTravelerChange: (t: Traveler) => void;
-  /** True when the traveller books on each provider's own site, which asks for these details itself. */
+  /** True when the traveller checks out, or keeps a list of what they booked elsewhere. Neither asks for these details here. */
   onOtherSites: boolean;
   /** True when no provider really sells the tickets. */
   simulated: boolean;
@@ -21,15 +20,16 @@ interface Props {
   error: FieldError | null;
   onCosts: (change: CostChange) => void;
   onBook: (simulateFailureSegmentId?: string) => void;
+  /** Opens the simulated checkout. Undefined when it is not set up, or when part of the trip is really booked. */
+  onCheckout?: () => void;
 }
 
-export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSites, simulated, failureSimulation, busy, error, onCosts, onBook }: Props) {
+export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSites, simulated, failureSimulation, busy, error, onCosts, onBook, onCheckout }: Props) {
   const id = useId();
   const [failing, setFailing] = useState('');
   const bookable = itinerary.journeys.flatMap((j) =>
     j.segments.filter((s) => s.mode !== 'walk').map((s) => ({ s, name: `${journeyPrefix(j, itinerary.request)}${MODE_LABEL[s.mode]}, ${s.serviceName}` })),
   );
-  const site = onOtherSites ? itinerary.firstSite : undefined;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onBook(failing || undefined);
@@ -49,8 +49,8 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
       </p>
       <TrueTotal itinerary={itinerary} busy={busy} onChange={onCosts} />
       <p className="small">
-        {onOtherSites ? 'You book each one on its own site, where the price can differ. ' : simulated && 'Booking is a simulation, so no tickets are bought. '}
-        {itinerary.ratesLink ? <a href={itinerary.ratesLink} target="_blank" rel="noreferrer">{itinerary.ratesNote}</a> : itinerary.ratesNote}.
+        {!onOtherSites && simulated && 'Booking is a simulation, so no tickets are bought. '}
+        {itinerary.ratesNote}.
       </p>
       <form onSubmit={submit} noValidate aria-label={onOtherSites ? 'Book' : 'Traveller details'}>
         {!onOtherSites && <><div className="field">
@@ -74,10 +74,14 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
             </select>
           </div>
         )}
-        {site
-          ? <SiteLink link={site} className="primary" blocked={() => { if (Date.now() < Date.parse(itinerary.expiresAt)) return busy; onBook(); return true; }} onOpen={onBook}>Book trip</SiteLink>
-          : <button className="primary" disabled={busy}>{busy ? 'Starting…' : 'Book trip'}</button>}
-        {site && <p className="small">Opens {site.site} for the {MODE_LABEL[site.mode].toLowerCase()}{bookable.length > 1 ? ' first. Then come back here for the rest.' : '.'}</p>}
+        {onCheckout ? (
+          <>
+            <button type="button" className="primary" disabled={busy} onClick={onCheckout}>Check out</button>
+            <p className="small">A simulation, paid with a test card. Nothing is charged and nothing is really booked.</p>
+          </>
+        ) : (!onOtherSites || itinerary.held) ? (
+          <button className="primary" disabled={busy}>{busy ? 'Starting…' : itinerary.held ? 'Use this plan' : 'Book trip'}</button>
+        ) : <p className="small">Checkout is off, because this server has no accounts or email set up.</p>}
         {error && !nameError && !emailError && <p className="error" role="alert">{error.message}</p>}
       </form>
       <SaveShare itinerary={itinerary} />

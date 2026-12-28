@@ -241,8 +241,6 @@ describe('booking on other sites', () => {
     try {
       const planned = (await post('/itineraries', trip('newYork', 'london'))).body as Itinerary;
       const booking = (await post('/bookings', { itineraryId: planned.id })).body as Booking;
-      // The web app opens this page as it starts the booking, so it has to be the first step's.
-      expect(planned.firstSite).toMatchObject({ mode: 'flight', url: booking.segments[0]!.links![0]!.url });
       expect(booking).toMatchObject({ mode: 'links', status: 'awaiting_traveler' });
       expect(booking.traveler).toBeUndefined();
       const last = segmentsOf(planned).at(-1)!;
@@ -254,7 +252,6 @@ describe('booking on other sites', () => {
       expect((await post(`/bookings/${booking.id}/segments/${last.id}`, { outcome: 'unavailable' })).body.status).toBe('needs_attention');
       const replanned = (await post(`/bookings/${booking.id}/replan`)).body as Itinerary;
       expect(replanned.avoidedServices).toEqual([last.serviceKey]);
-      expect(replanned.firstSite!.mode).toBe(last.mode);
       const next = (await post('/bookings', { itineraryId: replanned.id })).body as Booking;
       expect(next.segments.map((s) => s.status)).toEqual(['marked_booked', 'marked_booked', 'to_book']);
     } finally {

@@ -74,7 +74,7 @@ export function risks({ journeys }: Itinerary): Tip[] {
       }
       if (f.entry) tips.push({ title: `Check entry rules for ${placeName(f.to)}`, facts: [f.entry.link.label] });
       if (f.quote.kind === 'estimate') tips.push({ title: `The price of ${numbers(f)} is an estimate`, facts: ['It may not be on sale that day'] });
-      if (f.bagsMissing) tips.push({ title: `Your bags are not in the price of ${numbers(f)}`, facts: ['Add them on the booking site'] });
+      if (f.bagsMissing) tips.push({ title: `Your bags are not in the price of ${numbers(f)}`, facts: ['The airline charges for them separately'] });
     }
   }
   return tips.length ? tips : [{ title: 'Nothing stands out', facts: ['No tight changes', 'No separate tickets', 'Check in and passport times are in the plan'] }];
@@ -100,16 +100,15 @@ export function ifCancelled({ journeys }: Itinerary): Tip[] {
   return tips.length ? tips : [{ title: 'There is no flight in this trip', facts: ['Ask the train or bus company about its own rules'] }];
 }
 
-/** What to have ready for a flight, as its site asks for it. */
+/** What to have ready for a flight, in short. */
 const flightDetails = (s: Segment): string[] => (s.flights ?? []).map((f) => `${f.number ?? f.airline}: ${f.from.code} to ${f.to.code}, ${clockDate(f.departLocal)}, ${clockTime(f.departLocal)}`);
 
 export function nextStep(trip: { itinerary: Itinerary } | { booking: Booking }): Tip[] {
   if ('itinerary' in trip) {
     const { itinerary } = trip;
-    const first = itinerary.firstSite;
     return [
-      { title: first ? `Book the ${MODE_LABEL[first.mode].toLowerCase()} first, on ${first.site}` : 'Choose your flights and rides', facts: ['Flights and trains can sell out, so rides come after', 'You pay on each site, not here'] },
-      ...itinerary.journeys.flatMap((j) => j.segments.filter((s) => s.mode === 'flight')).map((s) => ({ title: 'Compare these with what the site shows', facts: [...flightDetails(s), partyText(partyOf(itinerary.request)), formatMoney(costOf(s))] })),
+      { title: 'Choose your flights and rides, then check out', facts: ['One simulated payment covers every part', 'Test cards only, so nothing is charged'] },
+      ...itinerary.journeys.flatMap((j) => j.segments.filter((s) => s.mode === 'flight')).map((s) => ({ title: 'Check these before you pay', facts: [...flightDetails(s), partyText(partyOf(itinerary.request)), formatMoney(costOf(s))] })),
     ];
   }
   const { booking } = trip;

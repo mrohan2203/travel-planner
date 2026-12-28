@@ -15,6 +15,7 @@
     "start": "tsx server/src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "check:trip": "tsx scripts/check-trip.ts",
     "data:build": "node scripts/build-data.mjs"
   },
   "dependencies": {

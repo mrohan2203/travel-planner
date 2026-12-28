@@ -55,13 +55,6 @@ const isSameBooking = (a: Segment, b: Segment) => a.serviceKey === b.serviceKey 
 /** The records are in the order to book them, so this is the only one that can be booked now. */
 export const currentStep = (booking: Booking): SegmentBooking | undefined => booking.segments.find((r) => r.status === 'to_book');
 
-/** The page that booking this itinerary starts on. Undefined when nothing is left to book. */
-export function firstSite(itinerary: Itinerary, options: LinkOptions = {}): Itinerary['firstSite'] {
-  const step = currentStep(openChecklist(itinerary, options));
-  const mode = segmentsOf(itinerary).find((s) => s.id === step?.segmentId)?.mode;
-  return step?.links?.[0] && mode ? { ...step.links[0], mode } : undefined;
-}
-
 /** What the traveller still has booked, to carry over to a new plan. */
 export function heldBookings(booking: Booking): HeldBooking[] {
   const segments = new Map(segmentsOf(booking.itinerary).map((s) => [s.id, s]));

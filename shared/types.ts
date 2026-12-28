@@ -386,10 +386,6 @@ export interface Itinerary {
   avoidedServices: string[];
   /** Booked for the plan this one replaces. Booking this plan carries on from the ones it still uses. */
   held?: HeldBooking[];
-  /** The page to book the first part on. Sent to the web app, so that Book trip can open it straight away. */
-  firstSite?: BookingLink & { mode: Mode };
-  /** Where each flight on offer can be booked, by offer ID. Sent to the web app only. */
-  flightLinks?: Record<string, BookingLink[]>;
   /** True when the flights can be priced on other days. Sent to the web app only. */
   weekPrices?: true;
   /** True when the traveller can look for a stay on the way. Sent to the web app only. */
@@ -471,6 +467,27 @@ export type BookingStatus =
   /** The traveller says every segment is booked. */
   | 'marked_booked';
 
+/** The pretend payment for a trip booked in the simulated checkout. No money moves. */
+export interface TestPayment {
+  id: string;
+  at: string;
+  amount: Money;
+  /** Such as "Visa test card ending 4242". */
+  card: string;
+  /** voided: a part of the trip could not be booked, so nothing is owed. */
+  status: 'paid' | 'voided';
+}
+
+/** One of the emails that follow a simulated checkout. */
+export interface TripEmail {
+  kind: 'payment' | 'ticket' | 'segment';
+  /** The part of the trip it is about. */
+  segmentId?: string;
+  subject: string;
+  /** Missing until it has gone out. */
+  sentAt?: string;
+}
+
 export interface Booking {
   id: string;
   itineraryId: string;
@@ -489,6 +506,10 @@ export interface Booking {
   failure?: { segmentId: string; message: string };
   /** True once it is saved to an account. Then only that account can open it. */
   inAccount?: true;
+  /** Set when the trip went through the simulated checkout. */
+  payment?: TestPayment;
+  /** The emails about it, in the order they are sent. */
+  emails?: TripEmail[];
   /** Booked for an earlier plan and not used in this one, so the traveller may need to cancel them. */
   leftovers?: HeldBooking[];
   /** How each flight or train is running, by `delayKey`. */
@@ -601,6 +622,8 @@ export interface AppConfig {
   /** True when the airline's own prices can be looked up. */
   airlinePrices: boolean;
   bookingMode: 'links' | 'simulate';
+  /** True when a trip can go through the simulated checkout, which needs an account and email. */
+  checkout: boolean;
   failureSimulation: boolean;
   /** Name of the source of live flight status, or null when the traveller enters delays. */
   flightStatus: string | null;
@@ -641,6 +664,8 @@ export interface SavedTrip {
   parts: number;
   /** One part turned out not to be available. */
   failed: boolean;
+  /** True for a trip from the simulated checkout, which holds no real bookings. */
+  test?: true;
   total: Money;
 }
 

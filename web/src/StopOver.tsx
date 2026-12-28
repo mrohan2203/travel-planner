@@ -15,7 +15,6 @@ function Part({ flight, nth }: { flight: StopoverFlight; nth: string }) {
       <p><b>{nth}: {flight.serviceName}</b> <span>{formatMoney(flight.fare)}</span></p>
       <p>{formatDate(flight.departAt, flight.from)}, {formatTime(flight.departAt, flight.from)} {placeName(flight.from)}</p>
       <p>{formatDate(flight.arriveAt, flight.to)}, {formatTime(flight.arriveAt, flight.to)} {placeName(flight.to)}</p>
-      {flight.link && <p><a href={flight.link.url} target="_blank" rel="noreferrer">{flight.link.label}<span className="sr-only"> (opens a new tab)</span></a></p>}
     </li>
   );
 }
@@ -78,7 +77,7 @@ export function StopOver({ itinerary, busy, onChoose }: { itinerary: Itinerary; 
             <div className="stay-detail">
               <h3>{nightsText(stay.nights)} in {stop.city}</h3>
               <ol><Part flight={stop.first} nth="First" /><Part flight={stay.onward} nth="Then" /></ol>
-              {stop.entry && <p>{stop.entry.text} <a href={stop.entry.link.url} target="_blank" rel="noreferrer">{stop.entry.link.label}<span className="sr-only"> (opens a new tab)</span></a></p>}
+              {stop.entry && <p>{stop.entry.text} <span className="source">Source: {stop.entry.link.label}.</span></p>}
               <p>
                 <button type="button" className="secondary" disabled={busy} onClick={() => onChoose({ ...oneWay(request), destination: place(stop) })}>Plan the trip to {stop.city}</button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => onChoose({ ...oneWay(request), origin: place(stop), departDate: dateAt(stay.onward) })}>Plan the trip from {stop.city}</button>

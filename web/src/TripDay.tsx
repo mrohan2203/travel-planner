@@ -8,7 +8,6 @@ import { FlightGuide } from './FlightGuide.tsx';
 import { ModeIcon } from './JourneyView.tsx';
 import { OwedNow } from './Rights.tsx';
 import { SaveShare } from './SaveShare.tsx';
-import { SiteLink } from './sites.tsx';
 
 export type DelayChange = { segmentId: string; leg: number; minutes: number | null; cancelled?: boolean };
 
@@ -59,7 +58,6 @@ function LegStatus({ s, leg, index, busy, onDelay }: { s: LiveSegment; leg: Live
           {status
             ? <button type="button" className="quiet" disabled={busy} onClick={() => onDelay({ segmentId: segment.id, leg: index, minutes: null })}>Back to plan</button>
             : <button type="button" className="quiet" disabled={busy} onClick={() => onDelay({ segmentId: segment.id, leg: index, minutes: null, cancelled: true })}>It is cancelled</button>}
-          {flight?.number && <a href={`https://www.google.com/search?q=${encodeURIComponent(`${flight.number.replace(/\s/g, '')} flight status`)}`} target="_blank" rel="noreferrer">Check status<span className="sr-only"> of {flight.number} (opens a new tab)</span></a>}
         </form>
       )}
     </div>
@@ -109,7 +107,6 @@ function DayJourney({ journey, booking, now, busy, onDelay }: { journey: Journey
       <ol className="day-steps">
         {live.segments.map((s) => {
           const record = booking.segments.find((r) => r.segmentId === s.segment.id);
-          const link = record?.links?.[0];
           return (
             <li key={s.segment.id} className={`${s.segment.mode} ${s.state}`} aria-current={s === current ? 'step' : undefined}>
               <ModeIcon mode={s.segment.mode} />
@@ -119,7 +116,6 @@ function DayJourney({ journey, booking, now, busy, onDelay }: { journey: Journey
                 <p><Time planned={s.arrives} expected={s.expectedArrives} place={s.segment.to} /> {placeName(s.segment.to)}{formatDate(iso(s.expectedArrives), s.segment.to) !== formatDate(iso(s.expectedDeparts), s.segment.from) && `, ${formatDate(iso(s.expectedArrives), s.segment.to)}`}</p>
                 {record?.confirmationId && <p>Reference <code>{record.confirmationId}</code></p>}
                 {s.legs.map((leg, n) => <LegStatus key={leg.key} s={s} leg={leg} index={n} busy={busy} onDelay={onDelay} />)}
-                {s === current && link && !s.legs.length && <SiteLink link={link} className="secondary">Open {link.site}</SiteLink>}
               </div>
             </li>
           );
