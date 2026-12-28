@@ -388,6 +388,8 @@ export interface Itinerary {
   held?: HeldBooking[];
   /** True when the flights can be priced on other days. Sent to the web app only. */
   weekPrices?: true;
+  /** True while these are only the first flights found. Asking for the rest brings a longer list. */
+  moreToCome?: true;
   /** True when the traveller can look for a stay on the way. Sent to the web app only. */
   stopovers?: true;
 }

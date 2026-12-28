@@ -55,7 +55,7 @@ export async function weekPrices(itinerary: Itinerary, flights: FlightProvider, 
   const legs = await Promise.all(itinerary.journeys.map(async (journey) => {
     const { pairs, offset, notBefore } = legOf(journey, itinerary, buffers)!;
     const move = offset + (journey.direction === 'return' ? stay : 0);
-    const lowest = await flights.lowestByDay!({ pairs, dates: dates.map((d) => shift(d, move)), notBefore, ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}), ...(cabin ? { cabin } : {}) });
+    const lowest = await flights.lowestByDay!({ pairs, dates: dates.map((d) => shift(d, move)), notBefore, background: true, ...(bags ? { bags } : {}), ...(travellers ? { travellers } : {}), ...(cabin ? { cabin } : {}) });
     // The search for the day can miss a flight that the plan on screen already offers.
     for (const { segments } of journey.flightOptions ?? [journey]) {
       const flight = segments.find((s) => s.mode === 'flight');

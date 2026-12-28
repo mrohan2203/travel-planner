@@ -261,7 +261,7 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
   });
 
   app.post('/api/itineraries', planLimit, async (req, res) => {
-    const itinerary = await planner.plan(tripRequest.parse(req.body));
+    const itinerary = await planner.plan(tripRequest.parse(req.body), [], { effort: 'first' });
     await store.saveItinerary(itinerary);
     const user = signedIn(res);
     if (user) await accounts?.saveSearch(user.id, itinerary.request, itinerary.totalFare);
@@ -271,7 +271,7 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
   /** The same trip on another day, as figures only. Nothing is saved, so choosing that day plans it afresh. */
   app.post('/api/day-checks', limit('day'), async (req, res) => {
     const request = tripRequest.parse(req.body);
-    const { journeys } = await planner.plan(request, [], { backups: false });
+    const { journeys } = await planner.plan(request, [], { backups: false, effort: 'few' });
     const check: DayCheck = {
       departDate: request.departDate, ...(request.returnDate ? { returnDate: request.returnDate } : {}),
       journeys: journeys.map((j) => (j.flightOptions ?? [{ segments: j.segments }]).map(({ segments }) => {
@@ -280,6 +280,35 @@ export function createApp({ geocoder, planner, agent, store, mockProviders, live
       })),
     };
     res.json(check);
+  });
+
+  /**
+   * The flights that the first answer did not wait for. The plan on screen changes
+   * with them only while the traveller has not settled on anything, and after that
+   * just the list grows.
+   */
+  app.post('/api/itineraries/:id/more', priceLimit, async (req, res) => {
+    const { settled } = z.object({ settled: z.boolean() }).parse(req.body);
+    const id = req.params.id as string;
+    const before = await changeable(id, res);
+    if (!before) return;
+    if (!before.moreToCome) return void res.json(forWeb(before));
+    const all = await planner.withAllFlights(before).catch((error: unknown) => {
+      if (!(error instanceof PlanError)) throw error;
+      return before;
+    });
+    // The traveller may have picked or changed something meanwhile.
+    const current = await changeable(id, res);
+    if (!current) return;
+    const untouched = !settled && JSON.stringify(current) === JSON.stringify(before);
+    const { moreToCome: _done, ...result } = untouched ? all : {
+      ...current, journeys: current.journeys.map((j) => {
+        const flightList = all.journeys.find((other) => other.direction === j.direction)?.flightList;
+        return flightList ? { ...j, flightList } : j;
+      }),
+    };
+    await store.saveItinerary(result);
+    res.json(forWeb(result));
   });
 
   /** What the flights cost on seven days. `start` is the first of them. */

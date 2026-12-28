@@ -64,6 +64,8 @@ export const enterDelay = (bookingId: string, change: { segmentId: string; leg: 
 /** Asks the live source how the flights are running. */
 export const refreshStatus = (bookingId: string) => call<Booking>(`/bookings/${encodeURIComponent(bookingId)}/status`, { body: {} });
 export const planTrip = (request: TripRequest) => call<Itinerary>('/itineraries', { body: request });
+/** The flights that the first answer did not wait for. `settled` keeps the plan as it is and only makes the list longer. */
+export const getMoreFlights = (itineraryId: string, settled: boolean) => call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/more`, { body: { settled } });
 /** Changes a segment over to its alternative, such as a cab instead of transit. */
 export const switchSegment = (itineraryId: string, segmentId: string) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/switch`, { body: { segmentId } });

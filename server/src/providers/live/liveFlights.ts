@@ -3,9 +3,9 @@ import { airportByCode, scheduledFlights, sellersOn, timeZoneAt } from '../../da
 import { distanceKm } from '../../util/geo.ts';
 import { atLocal, iso, localDate, MINUTE, ms } from '../../util/time.ts';
 import { MockBookable, type MockOptions } from '../mock/support.ts';
-import type { FlightProvider } from '../types.ts';
+import type { FlightProvider, SearchEffort } from '../types.ts';
 
-export type FlightQuery = { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean };
+export type FlightQuery = { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean } & SearchEffort;
 
 /** Searches can cost money or load a free service, so the same question is not asked twice in this time. */
 const CACHE_MS = 15 * MINUTE;
