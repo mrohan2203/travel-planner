@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { Bags, Cabin, FlightLeg, Money, Offer, Travellers } from '../../../../shared/types.ts';
 import { ONE_ADULT, seatsOf } from '../../../../shared/party.ts';
 import { currencyOf } from '../../data/countries.ts';
-import { airlineByCode, airportByCode } from '../../data/world.ts';
+import { airlineByCode, airportByCode, routesFrom } from '../../data/world.ts';
 import { money } from '../../util/money.ts';
 import { iso, localDate, localMinutes, minutesBetween, ms } from '../../util/time.ts';
 import type { WeekQuery } from '../types.ts';
@@ -40,8 +40,9 @@ type Answer = z.infer<typeof result>;
 
 export class KiwiProvider extends LiveFlightProvider<Answer> {
   readonly name = 'Kiwi.com';
+  readonly searchesInParts = true;
 
-  protected async searchDate({ pairs, departAfter, bags: wanted, travellers: party = ONE_ADULT, cabin, fresh }: FlightQuery, date: string): Promise<Offer[]> {
+  protected async searchDate({ pairs, departAfter, bags: wanted, travellers: party = ONE_ADULT, cabin, fresh, effort, background }: FlightQuery, date: string): Promise<Offer[]> {
     const origin = pairs[0]!.from;
     const request = {
       ...trip(pairs, date),
@@ -52,29 +53,38 @@ export class KiwiProvider extends LiveFlightProvider<Answer> {
     };
     const find = async (maxStops: number, more: { allow_self_transfer?: false; sort?: 'price' } = {}) => {
       const asked = { ...request, max_sector_stopovers: maxStops, ...more };
-      const answer = await this.remember(JSON.stringify(asked), () => ask(asked), fresh);
+      const answer = await this.remember(JSON.stringify(asked), () => ask(asked, background), fresh);
       return answer.itineraries
         .map((found) => itinerary.safeParse(found))
         .map((parsed) => (parsed.success ? toOffer(parsed.data, pairs, answer.currency ?? request.currency, seatsOf(party), cabin) : undefined))
         .filter((offer): offer is Offer => offer !== undefined && ms(offer.departAt) >= ms(departAfter));
     };
+    if (effort) {
+      // The best and the cheapest on one ticket. Kiwi.com answers only some of the calls it gets, so every search saved is time saved.
+      const searches = [find(MAX_STOPS, { allow_self_transfer: false }), find(MAX_STOPS, { allow_self_transfer: false, sort: 'price' })];
+      const found = effort === 'first' ? await firstOf(searches) : (await Promise.allSettled(searches)).flatMap((o) => (o.status === 'fulfilled' ? o.value : []));
+      if (found.length) return unique(found.map(onOneTicket));
+      // Some trips are only sold on separate tickets, so nothing yet is no answer.
+    }
     // Kiwi.com sends 15 results at most. Flights with fewer stops can be crowded
     // out of the main list, so they are also asked for by themselves.
     // Any one of these can fail by itself, so what the others found is still used.
     // The best 15 can leave out the lowest fare, so the cheapest on one ticket are a search of their own.
     // By default Kiwi.com mixes in trips on separate tickets without marking them, so trips on one ticket are asked for too.
-    const [nonstop, oneTicket, lowest, any] = await Promise.allSettled([
-      find(0), find(MAX_STOPS, { allow_self_transfer: false }), find(MAX_STOPS, { allow_self_transfer: false, sort: 'price' }), find(MAX_STOPS),
+    // Where no airline is known to fly direct, a search for direct flights is a wasted one. A new route would still be in the other lists.
+    const flownDirect = pairs.some(({ from, to }) => routesFrom(from.code!)[to.code!]);
+    const [nonstop, oneTicket, lowest, any, oneStop] = await Promise.allSettled([
+      flownDirect ? find(0) : [], find(MAX_STOPS, { allow_self_transfer: false }), find(MAX_STOPS, { allow_self_transfer: false, sort: 'price' }), find(MAX_STOPS), flownDirect ? [] : find(1),
     ] as const);
-    const refused = [nonstop, oneTicket, lowest, any].find((o) => o.status === 'rejected' && !(o.reason instanceof Hiccup));
+    const refused = [nonstop, oneTicket, lowest, any, oneStop].find((o) => o.status === 'rejected' && !(o.reason instanceof Hiccup));
     if (refused?.status === 'rejected') throw refused.reason;
     const direct = nonstop.status === 'fulfilled' ? nonstop.value : [];
-    const others = [any, ...(direct.length ? [] : await Promise.allSettled([find(1)]))];
+    const others = [any, oneStop, ...(direct.length || !flownDirect ? [] : await Promise.allSettled([find(1)]))];
     const offers = [...direct, ...others.flatMap((o) => (o.status === 'fulfilled' ? o.value : []))]
       .map((o) => (oneTicket.status === 'fulfilled' && changes(o) ? { ...o, oneTicket: false } : o));
     // Last, because the later of two equal flights is kept.
     const together = [lowest, oneTicket].flatMap((o) => (o.status === 'fulfilled' ? o.value : []));
-    offers.push(...together.map((o) => (changes(o) ? { ...o, oneTicket: true, facts: [...o.facts!.filter((f) => f.label !== 'Different airlines'), { label: 'Tickets', value: 'One for the whole trip' }] } : o)));
+    offers.push(...together.map(onOneTicket));
     const failed = [...others, nonstop, oneTicket, lowest].find((o) => o.status === 'rejected');
     if (!offers.length && failed?.status === 'rejected') throw failed.reason;
     return unique(offers);
@@ -108,14 +118,14 @@ export class KiwiProvider extends LiveFlightProvider<Answer> {
   }
 
   /** The flights that have those fares. */
-  async cheapestByDay({ pairs, dates, notBefore, bags, travellers: party = ONE_ADULT, cabin }: WeekQuery): Promise<Record<string, Offer | null>> {
+  async cheapestByDay({ pairs, dates, notBefore, bags, travellers: party = ONE_ADULT, cabin, background }: WeekQuery): Promise<Record<string, Offer | null>> {
     const lowest: Record<string, Offer | null> = {};
     const read = async (from: string, to: string) => {
       const asked = {
         ...trip(pairs, from), ...(to === from ? {} : { departureDateTo: dayMonthYear(to) }), dtime_from: Math.floor(notBefore / 60),
         sort: 'price', max_sector_stopovers: MAX_STOPS, allow_self_transfer: false, ...people(party, bags), ...inCabin(cabin),
       };
-      const answer = await this.remember(JSON.stringify(asked), () => ask(asked));
+      const answer = await this.remember(JSON.stringify(asked), () => ask(asked, background));
       for (const found of answer.itineraries) {
         const parsed = itinerary.safeParse(found);
         const offer = parsed.success && toOffer(parsed.data, pairs, answer.currency ?? asked.currency, seatsOf(party), cabin);
@@ -157,18 +167,60 @@ const people = (party: Travellers, wanted?: Bags) => ({
 /** Kiwi.com wants the bags of each person listed. */
 const each = (people: number, bags: number): number[] => Array.from({ length: people }, () => bags);
 const changes = (offer: Offer) => (offer.flights?.length ?? 1) > 1;
+const onOneTicket = (o: Offer): Offer =>
+  (changes(o) ? { ...o, oneTicket: true, facts: [...o.facts!.filter((f) => f.label !== 'Different airlines'), { label: 'Tickets', value: 'One for the whole trip' }] } : o);
+/** How long the first search that finds flights waits for the others. */
+const WAIT_FOR_OTHERS_MS = 1500;
+
+/** What is found by shortly after the first search that finds anything. The others finish by themselves, and are remembered. */
+async function firstOf(searches: Promise<Offer[]>[]): Promise<Offer[]> {
+  const found: Offer[][] = searches.map(() => []);
+  const all = Promise.allSettled(searches.map(async (search, i) => { found[i] = await search; }));
+  const enough = Promise.any(searches.map(async (search) => { if (!(await search).length) throw new Error('Nothing found.'); }))
+    .then(() => new Promise<void>((resolve) => setTimeout(resolve, WAIT_FOR_OTHERS_MS)), () => all);
+  await Promise.race([all, enough]);
+  return found.flat();
+}
 const unique = (offers: Offer[]) => [...new Map(offers.map((offer) => [offer.offerId, offer])).values()];
 
 /** A fault that may be gone a moment later, unlike a refusal. */
 class Hiccup extends Error {}
-/** Kiwi.com often answers "Something went wrong" to a search that works a moment later. On 26 December 2026 it was more than half of them. */
-const RETRY_AFTER_MS = [300, 500, 800, 1200, 2000];
+/**
+ * Kiwi.com often answers "Something went wrong" at once to a search that works a
+ * moment later. On 28 December 2026 it was three in four of them, and it let
+ * through about one every two seconds however often it was asked. So what makes
+ * a plan fast is needing few searches.
+ */
+const RETRY_AFTER_MS = [300, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600];
 /** Keeps a site that is down from holding up the whole plan. */
 const STOP_RETRYING_MS = 10_000;
+/** The longest that a search nobody is waiting for makes way for the others. */
+const MAKE_WAY_MS = 5_000;
 /** Answers that asking again will not change. */
 const REFUSAL = /not supported|in the past|invalid|required|too many|limit/i;
 
-async function ask(request: Record<string, unknown>): Promise<Answer> {
+/** Searches that a traveller is waiting for. */
+let urgent = 0;
+let noneUrgent: (() => void)[] = [];
+
+/** `background` is for a search that nobody is waiting for. It lets the others go first. */
+async function ask(request: Record<string, unknown>, background = false): Promise<Answer> {
+  if (background) return askUntilAnswered(request, async () => {
+    if (urgent) await Promise.race([new Promise<void>((go) => noneUrgent.push(go)), new Promise((resolve) => setTimeout(resolve, MAKE_WAY_MS))]);
+  });
+  urgent++;
+  try {
+    return await askUntilAnswered(request);
+  } finally {
+    if (!--urgent) {
+      for (const go of noneUrgent) go();
+      noneUrgent = [];
+    }
+  }
+}
+
+async function askUntilAnswered(request: Record<string, unknown>, makeWay?: () => Promise<void>): Promise<Answer> {
+  await makeWay?.();
   const started = Date.now();
   for (const wait of RETRY_AFTER_MS) {
     try {
@@ -176,6 +228,7 @@ async function ask(request: Record<string, unknown>): Promise<Answer> {
     } catch (error) {
       if (!(error instanceof Hiccup) || Date.now() - started > STOP_RETRYING_MS) throw error;
       await new Promise((resolve) => setTimeout(resolve, wait));
+      await makeWay?.();
     }
   }
   return askOnce(request);

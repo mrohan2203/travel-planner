@@ -44,7 +44,7 @@ There is nothing to configure. To put it on a public server, see [Before real us
 
 | Setting | Source | Key | Limits |
 | --- | --- | --- | --- |
-| `kiwi` (default) | [Kiwi.com's public search server](https://www.kiwi.com/en/pages/mcp/) | None | At most 15 flights per search. Leaves out some airlines, often British Airways, United and American. Some searches fail for a moment, so each is tried up to six times, four at once |
+| `kiwi` (default) | [Kiwi.com's public search server](https://www.kiwi.com/en/pages/mcp/) | None | At most 15 flights per search. Leaves out some airlines, often British Airways, United and American. Kiwi.com turns many searches away for a moment, so each is tried up to 12 times, four at once. The first results need two searches (best and cheapest), and the page adds the rest with `POST /api/itineraries/:id/more` |
 | `google` | Google Flights through SerpApi, instead of Kiwi.com | `SERPAPI_API_KEY` | [Free plan](https://serpapi.com/pricing) of 250 searches a month. Tested against sample answers only |
 | `mock` | Open timetable data in this repository, with estimated prices | None | Works offline |
 

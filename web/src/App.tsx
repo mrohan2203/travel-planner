@@ -4,7 +4,7 @@ import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, Pr
 import { goesTo, journeyName, tripKey } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
-import { ApiError, changeCosts, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
+import { ApiError, changeCosts, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getMoreFlights, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
 import { BookingForm } from './BookingForm.tsx';
 import { BookingView } from './BookingView.tsx';
 import { CheckoutView } from './CheckoutView.tsx';
@@ -192,6 +192,22 @@ export function App() {
     return () => { stopped = true; clearTimeout(timer); };
   }, [inProgress]);
 
+  // The first flights are on screen quickly, and the rest are added when they are found.
+  const unfinished = itinerary?.moreToCome && !booking ? itinerary : null;
+  const settled = !stage.list || stage.back === true || stage.done.length > 0;
+  /** While it is open, the plan itself can still change for a better one. */
+  const [searching, setSearching] = useState<'open' | 'settled' | null>(null);
+  useEffect(() => {
+    if (!unfinished) return;
+    let stopped = false;
+    setSearching(settled ? 'settled' : 'open');
+    // A change made meanwhile wins. It leads to another round, which has most of the answers already.
+    getMoreFlights(unfinished.id, settled).then((all) => { if (!stopped) setItinerary((now) => (now === unfinished ? all : now)); }, () => {})
+      .finally(() => { if (!stopped) setSearching(null); });
+    return () => { stopped = true; setSearching(null); };
+    // Moving to another step is no reason to ask again.
+  }, [unfinished]);
+
   // Bring a new itinerary or booking into view.
   const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}${paying === itinerary.id ? 'pay' : ''}`);
   useEffect(() => {
@@ -347,7 +363,7 @@ export function App() {
         onOpen: () => openStep({ ...stage, list: d, back: !stage.list || stage.back }),
       })),
       { key: 'review', name: 'Whole trip', detail: 'Door to door', current: !atPayment && !stage.list, onOpen: () => openStep({ done: lists }) },
-      ...(canPay ? [{ key: 'payment', name: 'Payment', detail: 'Simulated, with a test card', current: atPayment, onOpen: choosing || replanning ? undefined : openCheckout }] : []),
+      ...(canPay ? [{ key: 'payment', name: 'Payment', detail: 'Simulated, with a test card', current: atPayment, onOpen: choosing || replanning || searching === 'open' ? undefined : openCheckout }] : []),
     ]} />
   );
   const ticket = booking && config?.accounts && (
@@ -457,10 +473,10 @@ export function App() {
             <div hidden={replanning !== null}>
               {choosing ? (
                 <FlightResults
-                  key={`${tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} ${choosing.direction}`} itinerary={itinerary} journey={choosing} busy={busy} error={editing || dayFailed ? null : error?.message ?? null}
+                  key={`${tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} ${choosing.direction}`} itinerary={itinerary} journey={choosing} busy={busy} searching={searching !== null} error={editing || dayFailed ? null : error?.message ?? null}
                   pickedId={stage.back || stage.done.includes(choosing.direction) ? flightOf(itinerary, choosing.direction)?.offerId : undefined}
                   tracker={config?.accounts && config.liveFlights && choosing.flightList!.some((f) => f.quote.kind === 'live')
-                    && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy} onChange={(on) => void track(on)} />}
+                    && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy || searching !== null} onChange={(on) => void track(on)} />}
                   onPick={(offerId, bags) => void attempt(async () => {
                     const next = await pickFlight(itinerary.id, choosing.direction, offerId, bags);
                     setItinerary(next);
@@ -477,7 +493,7 @@ export function App() {
                   />)}</div>
                 <BookingForm
                   key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
-                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book} onCheckout={canPay ? openCheckout : undefined}
+                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy || searching === 'open'} error={dayFailed ? null : error} onBook={book} onCheckout={canPay ? openCheckout : undefined}
                   onCosts={(change) => void attempt(async () => {
                     setItinerary(await changeCosts(itinerary.id, change));
                     if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));

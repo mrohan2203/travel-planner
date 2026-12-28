@@ -9,7 +9,7 @@ import { separateAt } from '../data/alliances.ts';
 import { borderClosed, countryName } from '../data/borders.ts';
 import { roadDistanceKm } from '../data/roads.ts';
 import { airportPlace, airportsNear, CITY_AIRPORT_KM, routesFrom } from '../data/world.ts';
-import type { GroundQuery, Providers, TimeWindow } from '../providers/types.ts';
+import type { GroundQuery, Providers, SearchEffort, TimeWindow } from '../providers/types.ts';
 import { chooseModes, MODE_NAMES, withinLimits, type Availability, type LegScope } from '../rules/modeRules.ts';
 import type { ModeThresholds, TimingBuffers } from '../rules/thresholds.ts';
 import { distanceKm } from '../util/geo.ts';
@@ -40,7 +40,7 @@ export interface PlannedBackup {
 /** `flightOptions` includes the plan in `segments`, which comes first. `listed` is every flight found, the best overall first. */
 export type LegResult = { segments: PlannedSegment[]; flightOptions?: PlannedOption[]; listed?: Offer[]; backup?: PlannedBackup } | { failed: string[] };
 
-export interface PlanningContext {
+export interface PlanningContext extends SearchEffort {
   providers: Providers;
   thresholds: ModeThresholds;
   buffers: TimingBuffers;
@@ -293,8 +293,8 @@ export class LegPlanner {
     });
     if (!reachable.length) return { options: [] };
     const soonest = iso(Math.min(...reachable.map((r) => ms(r.ready))));
-    const search = (after: string) => (mode === 'flight'
-      ? this.ctx.providers.flight.search({ pairs: reachable.map((r) => r.pair), departAfter: after, ...(this.ctx.bags ? { bags: this.ctx.bags } : {}), ...(this.ctx.travellers ? { travellers: this.ctx.travellers } : {}), ...(this.ctx.cabin ? { cabin: this.ctx.cabin } : {}) })
+    const search = (after: string, effort = this.ctx.effort) => (mode === 'flight'
+      ? this.ctx.providers.flight.search({ pairs: reachable.map((r) => r.pair), departAfter: after, ...(this.ctx.bags ? { bags: this.ctx.bags } : {}), ...(this.ctx.travellers ? { travellers: this.ctx.travellers } : {}), ...(this.ctx.cabin ? { cabin: this.ctx.cabin } : {}), ...(effort ? { effort } : {}), ...(this.ctx.background ? { background: true } : {}) })
       : this.ctx.providers.train.search({ ...reachable[0]!.pair, departAfter: after }));
     const inTime = (o: Offer) => ms(o.arriveAt) <= (latestLanding.get(o.to.code!) ?? Infinity);
     const offers = deadline ? await searchBack(mode, reachable.map((r) => r.pair), latestLanding, soonest, search, inTime) : await search(soonest);
@@ -331,10 +331,11 @@ export class LegPlanner {
         .filter((o) => o.from.code === missed.from.code && ms(o.departAt) >= after && !this.ctx.avoid.has(o.serviceKey))
         .sort((a, b) => ms(a.arriveAt) - ms(b.arriveAt));
       let choices = later(offers);
-      if (!choices.length) {
+      // Another day is another search, which the first flights do not wait for.
+      if (!choices.length && this.ctx.effort !== 'first') {
         const zone = missed.from.timeZone;
         const tomorrow = localDate(iso(ms(atLocal(localDate(missed.departAt, zone), '12:00', zone)) + 1440 * MINUTE), zone);
-        nextDay ??= search(atLocal(tomorrow, '00:00', zone)).catch(() => []);
+        nextDay ??= search(atLocal(tomorrow, '00:00', zone), 'few').catch(() => []);
         choices = later(await nextDay);
       }
       const offer = choices[0];

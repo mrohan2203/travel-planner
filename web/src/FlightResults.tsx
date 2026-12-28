@@ -56,6 +56,8 @@ interface Props {
   /** Shown as picked, once the traveller has picked one. */
   pickedId?: string;
   busy: boolean;
+  /** More flights are on their way. */
+  searching: boolean;
   error: string | null;
   tracker?: ReactNode;
   onPick: (offerId: string, bags?: Bags) => void;
@@ -63,7 +65,7 @@ interface Props {
   onSkip: () => void;
 }
 
-export function FlightResults({ itinerary, journey, pickedId, busy, error, tracker, onPick, onSkip }: Props) {
+export function FlightResults({ itinerary, journey, pickedId, busy, searching, error, tracker, onPick, onSkip }: Props) {
   const { request } = itinerary;
   const list = journey.flightList!;
   const [filter, setFilter] = useState<FlightFilter>(NO_FILTER);
@@ -115,7 +117,7 @@ export function FlightResults({ itinerary, journey, pickedId, busy, error, track
           </div>
         </header>
         <p className="results-note">
-          <span role="status">{found.length === list.length ? `${list.length} flights` : `${found.length} of ${list.length} flights`}</span>
+          <span role="status">{found.length === list.length ? `${list.length} flights` : `${found.length} of ${list.length} flights`}{searching && ', looking for more…'}</span>
           {CABINS[cabinOf(request)]}, for {partyText(party)}, this flight only.
           <button type="button" className="quiet" disabled={busy} onClick={onSkip}>Skip, use the best picks</button>
         </p>

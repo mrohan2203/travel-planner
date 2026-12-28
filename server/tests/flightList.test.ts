@@ -29,6 +29,81 @@ function liveProviders() {
   return { providers, factor };
 }
 
+/** Finds `first` flights at once, and all of them when everything is asked for. */
+function inParts(first: number) {
+  const { providers } = liveProviders();
+  const search = providers.flight.search.bind(providers.flight);
+  const queries: Parameters<typeof search>[0][] = [];
+  Object.assign(providers.flight, { searchesInParts: true });
+  providers.flight.search = async (query) => {
+    queries.push(query);
+    const all = await search(query);
+    return query.effort === 'first' ? all.slice(0, first) : all;
+  };
+  return { providers, queries };
+}
+
+describe('the flights that come after the first ones', () => {
+  const ids = (journey: Journey) => journey.flightList!.map((f) => f.offerId);
+
+  it('make the list longer, under the same plan, and keep what was on offer', async () => {
+    const { providers, queries } = inParts(2);
+    const planner = makePlanner(providers);
+    const plan = await planner.plan(trip('newYork', 'london'), [], { effort: 'first' });
+    expect(plan.moreToCome).toBe(true);
+    expect(queries).toHaveLength(1);
+    providers.flight.search = async () => [];
+    // Even a search that finds nothing takes nothing away.
+    expect(ids((await planner.withAllFlights(plan)).journeys[0]!)).toEqual(ids(plan.journeys[0]!));
+    const whole = inParts(2);
+    const all = await makePlanner(whole.providers).withAllFlights(plan);
+    expect(all).toMatchObject({ id: plan.id, expiresAt: plan.expiresAt });
+    expect(all.moreToCome).toBeUndefined();
+    expect(whole.queries.every((q) => q.background)).toBe(true);
+    expect(ids(all.journeys[0]!)).toEqual(expect.arrayContaining(ids(plan.journeys[0]!)));
+    expect(ids(all.journeys[0]!).length).toBeGreaterThan(ids(plan.journeys[0]!).length);
+  });
+
+  it('are not promised by a source that finds everything at once', async () => {
+    expect((await makePlanner(liveProviders().providers).plan(trip('newYork', 'london'), [], { effort: 'first' })).moreToCome).toBeUndefined();
+  });
+
+  it('look up both ways of a round trip at the same time', async () => {
+    const { providers } = inParts(3);
+    const search = providers.flight.search.bind(providers.flight);
+    let [running, most] = [0, 0];
+    providers.flight.search = async (query) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      running--;
+      return search(query);
+    };
+    await makePlanner(providers).plan(trip('newYork', 'london', { tripType: 'round-trip', returnDate: inDays(50) }), [], { effort: 'first' });
+    expect(most).toBe(2);
+  });
+
+  it('leave a flight that the traveller has picked alone', async () => {
+    const { providers } = inParts(2);
+    const store = new Store();
+    const app = createApp({ planner: makePlanner(providers), agent: new BookingAgent(providers), store, geocoder: createGeocoder({}), mockProviders: true, liveFlights: 'Test', bookingMode: 'links' });
+    const server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const post = async (path: string, body: object): Promise<Itinerary> =>
+      (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/itineraries${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    try {
+      const plan = await post('', trip('newYork', 'london'));
+      const more = post(`/${plan.id}/more`, { settled: false });
+      const picked = await post(`/${plan.id}/pick`, { direction: 'outbound', offerId: ids(plan.journeys[0]!).at(-1)! });
+      await more;
+      const all = await post(`/${plan.id}/more`, { settled: true });
+      expect(all.moreToCome).toBeUndefined();
+      expect(all.journeys[0]!.segments).toEqual(picked.journeys[0]!.segments);
+      expect(ids(all.journeys[0]!).length).toBeGreaterThan(ids(plan.journeys[0]!).length);
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe('picking any flight of the list', () => {
   it('lists more flights than the cards show, all on the day, without the best one twice', async () => {
     const journey = (await planTrip(trip('newYork', 'london'))).journeys[0]!;

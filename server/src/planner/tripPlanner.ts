@@ -5,7 +5,7 @@ import { askedDay, legDirection, legsOf, MAX_LEGS } from '../../../shared/trip.t
 import { ONE_ADULT } from '../../../shared/party.ts';
 import type { BagFare, Bags, Direction, FlightDetails, FlightOption, Itinerary, Joiner, Journey, ListedFlight, Money, Offer, Place, Reach, Rival, Segment, Stopovers, TripRequest, WeekPrices } from '../../../shared/types.ts';
 import { airportAt, airportPlace, nearestCity, timeZoneAt } from '../data/world.ts';
-import type { Providers, TimeWindow } from '../providers/types.ts';
+import type { Providers, SearchEffort, TimeWindow } from '../providers/types.ts';
 import type { ModeThresholds, TimingBuffers } from '../rules/thresholds.ts';
 import { distanceKm } from '../util/geo.ts';
 import { convert, sum } from '../util/money.ts';
@@ -36,13 +36,13 @@ export class TripPlanner {
     this.now = now;
   }
 
-  async plan(request: TripRequest, avoidedServices: string[] = [], { backups = true } = {}): Promise<Itinerary> {
+  async plan(request: TripRequest, avoidedServices: string[] = [], { backups = true, effort, background, known }: PlanOptions = {}): Promise<Itinerary> {
     const origin = toPlace(request.origin);
     const destination = toPlace(request.destination);
     this.validate(request, origin, destination);
 
     const { rates, note: ratesNote, link: ratesLink } = await this.providers.exchangeRates.rates();
-    const legs = this.legPlanner(request, rates, { avoid: new Set(avoidedServices), backups });
+    const legs = this.legPlanner(request, rates, { avoid: new Set(avoidedServices), backups, known, ...(effort ? { effort } : {}), ...(background ? { background } : {}) });
 
     const soonest = roundUp(this.now() + this.buffers.sameDayNoticeMin * MINUTE, 5);
     const startOut = Math.max(ms(atLocal(request.departDate, request.earliestTime, origin.timeZone)), soonest);
@@ -51,6 +51,9 @@ export class TripPlanner {
       throw new PlanError('INVALID_DATE', 'That arrival time is too soon to reach. Choose a later one.', 'departDate');
     }
     const others = request.tripType === 'multi-city' ? this.laterLegs(legs, request, rates) : undefined;
+    // The way back takes as long to look up as the way there, so it does not wait for it.
+    const asPlanned = request.tripType === 'round-trip' && request.returnDate! >= request.departDate ? atLocal(request.returnDate!, request.earliestTime, destination.timeZone) : undefined;
+    const early = asPlanned && this.journey(legs, 'return', destination, origin, { departAfter: asPlanned }, request, rates).catch((error: Error) => error);
     let outbound = await this.journey(legs, 'outbound', origin, destination, arriveBy ? { departAfter: iso(soonest), arriveBy } : { departAfter: iso(startOut) }, request, rates);
     const journeys = [outbound];
 
@@ -67,7 +70,9 @@ export class TripPlanner {
           'returnDate',
         );
       }
-      const back = await this.journey(legs, 'return', destination, origin, { departAfter: this.startAfter(request, 'return', destination, outbound) }, request, rates);
+      const departAfter = this.startAfter(request, 'return', destination, outbound);
+      const back = early && ms(departAfter) === ms(asPlanned!) ? await early : await this.journey(legs, 'return', destination, origin, { departAfter }, request, rates);
+      if (back instanceof Error) throw back;
       journeys.splice(0, 1, outbound, back);
     }
     if (others) {
@@ -92,15 +97,25 @@ export class TripPlanner {
       ratesNote,
       ratesLink,
       avoidedServices,
+      ...(effort === 'first' && this.providers.flight.searchesInParts && journeys.some((j) => j.flightList) ? { moreToCome: true } : {}),
     };
   }
 
-  private legPlanner(request: TripRequest, rates: Record<string, number>, more: { avoid?: ReadonlySet<string>; backups?: boolean; only?: string; flights?: Offer[] } = {}): LegPlanner {
-    const { flights, avoid = new Set<string>(), ...rest } = more;
+  /** The same plan from every flight there is, after one made from the first few. What was found then stays on offer. */
+  async withAllFlights(itinerary: Itinerary): Promise<Itinerary> {
+    const known = itinerary.journeys.flatMap((j) => j.flightList ?? []).filter((f) => f.quote.kind === 'live').map(offerOf);
+    const { id, createdAt, expiresAt } = itinerary;
+    return { ...await this.plan(itinerary.request, itinerary.avoidedServices, { background: true, known }), id, createdAt, expiresAt };
+  }
+
+  private legPlanner(request: TripRequest, rates: Record<string, number>, more: { avoid?: ReadonlySet<string>; backups?: boolean; only?: string; flights?: Offer[]; known?: Offer[] } & SearchEffort = {}): LegPlanner {
+    const { flights, known, avoid = new Set<string>(), ...rest } = more;
     const providers = providersFor(this.providers, request.travellers);
+    const search: Providers['flight']['search'] | undefined = flights ? async () => flights
+      : known?.length ? async (query) => withKnown(await providers.flight.search(query), known, query) : undefined;
     return new LegPlanner({
       // Flights that were found before are not searched for again.
-      providers: flights ? { ...providers, flight: Object.assign(Object.create(providers.flight) as Providers['flight'], { search: async () => flights }) } : providers,
+      providers: search ? { ...providers, flight: Object.assign(Object.create(providers.flight) as Providers['flight'], { search }) } : providers,
       travellers: request.travellers, cabin: request.cabin, bags: request.bags, usdPerHour: request.hourValueUsd,
       thresholds: this.thresholds, buffers: this.buffers, rates, avoid, ...rest,
     });
@@ -264,7 +279,7 @@ export class TripPlanner {
   /** How someone starting elsewhere can be at the airport around when this traveller is. */
   async joiner(itinerary: Itinerary, origin: TripRequest['origin']): Promise<Joiner> {
     const request = joinerRequest(itinerary, origin, this.buffers);
-    const plan = await this.plan(request, [], { backups: false }).catch((error: unknown) => {
+    const plan = await this.plan(request, [], { backups: false, effort: 'few' }).catch((error: unknown) => {
       if (!(error instanceof PlanError)) throw error;
       const reason = error.code === 'SAME_PLACE' ? 'That is where you meet, so there is no trip to plan.'
         : error.code === 'NO_ROUTE' ? `No way to get there from ${origin.label} was found.` : `Nothing found from ${origin.label} gets there around when you do.`;
@@ -360,6 +375,28 @@ export class TripPlanner {
     const { arriveBy } = window;
     return buildJourney({ direction, from, to, ...(arriveBy ? { arriveBy } : {}) }, leg, request, rates);
   }
+}
+
+interface PlanOptions extends SearchEffort {
+  /** False when only the cost and time matter, which saves searches. */
+  backups?: boolean;
+  /** Flights found a moment ago, which stay on offer whatever this search finds. */
+  known?: Offer[];
+}
+
+/** Adds flights that an earlier search found to what this one did. */
+function withKnown(found: Offer[], known: Offer[], { pairs, departAfter }: Parameters<Providers['flight']['search']>[0]): Offer[] {
+  const day = (o: Offer) => localDate(o.departAt, o.from.timeZone);
+  const live = found.filter((o) => o.quote.kind === 'live');
+  // A search can also come back with the day after the one it was for.
+  const days = new Set([localDate(departAfter, pairs[0]!.from.timeZone), ...live.map(day)]);
+  const still = known.filter((o) => ms(o.departAt) >= ms(departAfter) && days.has(day(o)) && pairs.some((p) => p.from.code === o.from.code && p.to.code === o.to.code));
+  if (!still.length) return found;
+  // Estimates stand in for a source without an answer, and there is one.
+  const kept = found.some((o) => o.quote.liveFailed) ? [] : found;
+  const now = new Map(kept.map((o) => [o.offerId, o]));
+  for (const o of still) if (!now.has(o.offerId) || (o.oneTicket && !now.get(o.offerId)!.oneTicket)) now.set(o.offerId, o);
+  return [...now.values()];
 }
 
 const NO_BAGS: Bags = { cabin: 0, checked: 0 };

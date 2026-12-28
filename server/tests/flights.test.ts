@@ -213,6 +213,60 @@ describe('Kiwi.com fares', () => {
     expect((await kiwi().search(query)).map((o) => [o.serviceName, o.quote.kind])).toEqual([['JetBlue Airways B6 1107', 'live']]);
   });
 
+  describe('the first flights', () => {
+    const byPrice = (init: RequestInit) => (init.body as string).includes('"sort":"price"');
+
+    it('come from the best and the cheapest on one ticket only', async () => {
+      const mock = answers(reply([direct, viaBoston]));
+      const offers = (await kiwi().search({ ...query, effort: 'few' })).filter((o) => o.quote.kind === 'live');
+      expect(offers.map((o) => o.oneTicket)).toEqual([undefined, true]);
+      expect(mock).toHaveBeenCalledTimes(2);
+      expect([asked(mock, 0), asked(mock, 1)]).toMatchObject([{ sort: 'quality', allow_self_transfer: false }, { sort: 'price', allow_self_transfer: false }]);
+    });
+
+    it('do not wait for a search that takes long, whose answer is used later', async () => {
+      let finish = () => {};
+      const slow = new Promise<void>((resolve) => { finish = resolve; });
+      const mock = vi.fn(async (_url: string, init: RequestInit) => {
+        if (byPrice(init)) await slow;
+        return new Response(reply([byPrice(init) ? viaBoston : direct]));
+      });
+      vi.stubGlobal('fetch', mock);
+      const source = kiwi();
+      expect((await source.search({ ...query, effort: 'first' })).map((o) => o.serviceName)).toEqual(['JetBlue Airways B6 1107']);
+      finish();
+      expect((await source.search({ ...query, effort: 'few' })).map((o) => o.flights!.length).sort()).toEqual([1, 2]);
+      expect(mock).toHaveBeenCalledTimes(2);
+    });
+
+    it('come from every search when nothing is sold on one ticket', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => new Response(reply((init.body as string).includes('allow_self_transfer') ? [] : [viaBoston]))));
+      expect((await kiwi().search({ ...query, effort: 'first' })).some((o) => o.quote.kind === 'live' && o.flights!.length === 2)).toBe(true);
+    });
+  });
+
+  it('does not search for direct flights where no airline is known to fly them', async () => {
+    const mock = answers(reply([]));
+    await kiwi().search({ pairs: [pair('DFW', 'MAA')], departAfter: `${DAY}T18:00:00.000Z` });
+    expect(mock.mock.calls.map((_, i) => asked(mock, i).max_sector_stopovers)).not.toContain(0);
+  });
+
+  it('lets a search that someone is waiting for go first', async () => {
+    const order: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      order.push(JSON.parse(init.body as string).params.arguments.departureDate);
+      await new Promise((resolve) => setImmediate(resolve));
+      return new Response(reply([direct]));
+    }));
+    vi.mocked(setTimeout).mockRestore();
+    const source = kiwi();
+    await Promise.all([
+      source.search({ ...query, effort: 'few' }),
+      source.search({ ...query, departAfter: '2027-02-11T11:30:00.000Z', effort: 'few', background: true }),
+    ]);
+    expect(order.slice(0, 2)).toEqual(['10/02/2027', '10/02/2027']);
+  });
+
   it('is what the app uses unless a setting or key says otherwise', () => {
     const name = (env: NodeJS.ProcessEnv) => createProviders(env, {}, LIVE_DEFAULTS).flight.name;
     expect(name({})).toBe('Kiwi.com');

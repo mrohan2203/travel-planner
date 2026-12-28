@@ -85,19 +85,30 @@ export interface WeekQuery {
   bags?: Bags;
   travellers?: Travellers;
   cabin?: Cabin;
+  /** See SearchEffort. */
+  background?: boolean;
+}
+
+export interface SearchEffort {
+  /** "few" asks for the best and the cheapest flights only. "first" also stops soon after one of those is in. Without it, everything is looked for. */
+  effort?: 'first' | 'few';
+  /** Nobody is waiting for the answer, so other searches go first. */
+  background?: boolean;
 }
 
 export interface FlightProvider extends Bookable {
   readonly name: string;
   /** True when search returns prices that are on sale. */
   readonly live: boolean;
+  /** True when a search can bring some flights quickly and the rest later. See SearchEffort. */
+  readonly searchesInParts?: boolean;
   /**
    * One call covers every pair of airports worth comparing, so a paid API is
    * asked once per trip. Offers must use the Place objects from the pairs. A
    * source that can price `bags` adds them to the fare and says so in `Offer.bags`.
    * Fares are for all the `travellers` together. `fresh` skips any remembered answer.
    */
-  search(query: { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean }): Promise<Offer[]>;
+  search(query: { pairs: { from: Place; to: Place }[]; departAfter: string; bags?: Bags; travellers?: Travellers; cabin?: Cabin; fresh?: boolean } & SearchEffort): Promise<Offer[]>;
   /** One known flight with other bags in its price. Undefined when the source does not list it with them. */
   priceWithBags?(flight: Offer, bags: Bags, travellers?: Travellers): Promise<Offer | undefined>;
   /** The lowest fare on each day. Null for a day without flights, and a day is left out when it could not be checked. */
