@@ -1,6 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
 import type { Fact, FlightLeg, FlightOption, Itinerary, Journey, Mode, Place, PricedOffer, Segment } from '../../shared/types.ts';
-import { AirlineLine, FlightPrices, type FlightPriceActions } from './FlightPrices.tsx';
 import { FlightGuide } from './FlightGuide.tsx';
 import { wholeTrip } from '../../shared/cost.ts';
 import { journeyName } from '../../shared/trip.ts';
@@ -30,15 +29,13 @@ interface Props {
   onFlight?: (flightOptionId: string) => void;
   /** Opens the list of every flight found. */
   onAllFlights?: () => void;
-  /** Left out where prices can no longer change. */
-  prices?: FlightPriceActions;
   hourValue?: HourValue;
   /** The whole trip, for the guide to the flight. */
   itinerary: Itinerary;
   busy?: boolean;
 }
 
-export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFlights, prices, hourValue, itinerary, busy }: Props) {
+export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFlights, hourValue, itinerary, busy }: Props) {
   const { segments, from, to } = journey;
   const walking = segments.every((s) => s.mode === 'walk');
   return (
@@ -60,9 +57,8 @@ export function JourneyView({ journey, renderExtra, onSwitch, onFlight, onAllFli
             key={segment.id} segment={segment} previous={segments[i - 1]} first={i === 0} last={i === segments.length - 1}
             extra={renderExtra?.(segment)} onSwitch={onSwitch} busy={busy}
             choices={segment.mode === 'flight' && onFlight && journey.flightOptions && (
-              <FlightChoices options={journey.flightOptions} selectedId={journey.flightOptionId} onFlight={onFlight} prices={prices} hourValue={hourValue} busy={busy} listed={journey.flightList?.length} onAll={onAllFlights} />
+              <FlightChoices options={journey.flightOptions} selectedId={journey.flightOptionId} onFlight={onFlight} hourValue={hourValue} busy={busy} listed={journey.flightList?.length} onAll={onAllFlights} />
             )}
-            compare={segment.mode === 'flight' && prices && <FlightPrices key={segment.offerId} flight={segment} actions={prices} busy={busy} />}
           />
         ))}
       </ol>
@@ -151,8 +147,8 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /** The flights to choose from, side by side on the figures that differ. */
-function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy, listed = 0, onAll }: {
-  options: FlightOption[]; selectedId?: string; onFlight: (id: string) => void; prices?: FlightPriceActions; hourValue?: HourValue; busy?: boolean;
+function FlightChoices({ options, selectedId, onFlight, hourValue, busy, listed = 0, onAll }: {
+  options: FlightOption[]; selectedId?: string; onFlight: (id: string) => void; hourValue?: HourValue; busy?: boolean;
   /** How many flights the full list has. */
   listed?: number; onAll?: () => void;
 }) {
@@ -184,7 +180,6 @@ function FlightChoices({ options, selectedId, onFlight, prices, hourValue, busy,
               <p className="choice-warnings">{[...new Set([...(flight.bagsMissing ? ['Bags not included'] : []), ...(flight.stops ?? []).flatMap(stopWarnings)])].map((w) => <span key={w}>{w}</span>)}</p>
               {(rights || cities.length > 0) && <p className="choice-rights">{cities.map((c) => <span key={c} className="good">{c}</span>)}{rights && <span className={rights.pays ? 'good' : undefined}>{rights.text}</span>}</p>}
               <p className="choice-trip">Door to door <b>{formatDuration(trip.minutes)}</b> <b>{formatMoney(trip.money)}</b></p>
-              {prices && <AirlineLine flight={flight} checking={prices.checking} />}
               <button type="button" className="switch-mode" aria-disabled={busy || selected} aria-pressed={selected} aria-label={`${selected ? 'Selected' : 'Choose'}: ${airlines}, ${formatTime(flight.departAt, flight.from)}`} onClick={() => { if (!busy && !selected) onFlight(id); }}>
                 {selected ? 'Selected' : 'Choose'}
               </button>
@@ -230,8 +225,8 @@ function Fare({ offer }: { offer: PricedOffer }) {
   );
 }
 
-function SegmentRow({ segment: s, previous, first, last, extra, choices, compare, onSwitch, busy }: {
-  segment: Segment; previous?: Segment; first: boolean; last: boolean; extra?: ReactNode; choices?: ReactNode; compare?: ReactNode;
+function SegmentRow({ segment: s, previous, first, last, extra, choices, onSwitch, busy }: {
+  segment: Segment; previous?: Segment; first: boolean; last: boolean; extra?: ReactNode; choices?: ReactNode;
   onSwitch?: (segmentId: string) => void; busy?: boolean;
 }) {
   const departDay = formatDate(s.departAt, s.from);
@@ -253,7 +248,6 @@ function SegmentRow({ segment: s, previous, first, last, extra, choices, compare
           </div>
           <Fare offer={s} />
           {choices}
-          {compare}
           <div className="ride-more">
             {s.flights && <Flights legs={s.flights} />}
             {s.facts && s.facts.length > 0 && <Facts facts={s.facts} />}

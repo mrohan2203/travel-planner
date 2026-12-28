@@ -32,14 +32,15 @@ export interface Step {
   /** The flight picked in it. */
   detail?: string;
   current: boolean;
-  onOpen: () => void;
+  /** Left out while an earlier step has to be done first. */
+  onOpen?: () => void;
 }
 export const Stepper = ({ steps, busy }: { steps: Step[]; busy: boolean }) => (
   <nav className="stepper" aria-label="Steps">
     <ol>
       {steps.map(({ key, name, detail, current, onOpen }) => (
         <li key={key}>
-          <button type="button" disabled={busy} aria-current={current ? 'step' : undefined} onClick={onOpen}><b>{name}</b>{detail && <span>{detail}</span>}</button>
+          <button type="button" disabled={busy || !onOpen} aria-current={current ? 'step' : undefined} onClick={onOpen}><b>{name}</b>{detail && <span>{detail}</span>}</button>
         </li>
       ))}
     </ol>

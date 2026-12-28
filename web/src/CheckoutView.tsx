@@ -9,8 +9,8 @@ import type { FieldError } from './TripForm.tsx';
 
 interface Props {
   itinerary: Itinerary;
-  /** Where the emails go. */
-  email: string;
+  /** Where the emails go. Undefined until the traveller has signed in. */
+  email?: string;
   /** Emails are saved as files, because no mail server is set up. */
   outbox: boolean;
   busy: boolean;
@@ -127,7 +127,7 @@ export function CheckoutView({ itinerary, email, outbox, busy, error, onClearErr
             <button className="primary" disabled={busy}>{busy ? 'Paying and booking…' : `Pay ${formatMoney(itinerary.totalFare)} as a test`}</button>
             {error && error.field !== 'number' && <p className="error" role="alert">{error.message}</p>}
           </form>
-          <p className="small">{outbox ? 'Email is not set up, so the emails are saved in data/outbox.' : `The confirmation and tickets go to ${email}.`}</p>
+          <p className="small">{outbox ? 'Email is not set up, so the emails are saved in data/outbox.' : email ? `The confirmation and tickets go to ${email}.` : 'You sign in when you press Pay, so that the confirmation and tickets have an address to go to.'}</p>
         </aside>
       </div>
     </div>

@@ -76,8 +76,8 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
         )}
         {onCheckout ? (
           <>
-            <button type="button" className="primary" disabled={busy} onClick={onCheckout}>Check out</button>
-            <p className="small">A simulation, paid with a test card. Nothing is charged and nothing is really booked.</p>
+            <button type="button" className="primary" disabled={busy} onClick={onCheckout}>Continue to payment</button>
+            <p className="small">You pay on the next page, in this app. It is a simulation with a test card, so nothing is charged and nothing is really booked.</p>
           </>
         ) : (!onOtherSites || itinerary.held) ? (
           <button className="primary" disabled={busy}>{busy ? 'Starting…' : itinerary.held ? 'Use this plan' : 'Book trip'}</button>

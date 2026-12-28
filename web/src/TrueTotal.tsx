@@ -36,8 +36,6 @@ export function TrueTotal({ itinerary, busy, onChange }: { itinerary: Itinerary;
   const [card, entered] = [fee('card'), fee('entered')];
   const flights = segments.filter((s) => s.mode === 'flight');
   const missing = flights.filter((s) => s.bagsMissing);
-  // The bags were priced by the site that found the flight, not by the airline.
-  const airlinePrice = flights.some((s) => s.sellers?.[1] && s.quote.note === s.sellers[1].quote.note);
   const wanted = bags && `${bagText(bags.cabin, bags.checked)}${seatsOf(partyOf(itinerary.request)) > 1 ? ' each' : ''}`;
   const name = (s: Segment) => s.flights?.map((f) => f.number ?? f.airline).join(', ') ?? s.serviceName;
   const ownFee = (s: Segment) => (s.fees?.find((f) => f.kind === 'entered')?.amount.amountMinor ?? 0) / decimals(currency);
@@ -50,7 +48,7 @@ export function TrueTotal({ itinerary, busy, onChange }: { itinerary: Itinerary;
       </dl>
       {flights.length > 0 && (missing.length
         ? <p className="notice">The fare for {missing.map(name).join(' and ')} leaves out {wanted}. Add what the airline charges below.</p>
-        : <p className="small">{wanted ? airlinePrice ? `You are using the airline’s own price, so check that it includes ${wanted}.` : `The flight price includes ${wanted}.` : 'The flight price is for a small bag. To price more bags, choose Edit trip.'}</p>)}
+        : <p className="small">{wanted ? `The flight price includes ${wanted}.` : 'The flight price is for a small bag. To price more bags, choose Edit trip.'}</p>)}
       <details>
         <summary>Add seat and card fees</summary>
         {flights.map((s) => (

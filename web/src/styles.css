@@ -215,27 +215,7 @@ h3 span { font-weight: 400; color: var(--ink-soft); }
 .choice-facts { display: flex; flex-wrap: wrap; gap: 0 0.9rem; }
 .choice-more { font-size: 0.9rem; color: var(--ink-soft); }
 .choice-more span { display: block; }
-.choice-airline { padding-top: 0.45rem; border-top: 1px solid var(--rule); font-size: 0.85rem; }
-.choice-airline span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.5rem; }
-.sellers { grid-column: 1 / -1; padding: 1rem; border-radius: 0.6rem; background: var(--inset); }
-.sellers h4 { margin: 0 0 0.3rem; font-size: 1rem; }
-.sellers li { display: grid; grid-template-columns: minmax(0, 1fr) auto 10.5rem; align-items: center; gap: 0.3rem 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--rule); }
-.sellers li > * { grid-area: auto; }
-.ride .sellers .fare { grid-column: auto; text-align: right; }
-.seller-name span { display: block; font-size: 0.9rem; color: var(--ink-soft); }
-.sellers .switch-mode { justify-self: stretch; padding-inline: 0.5rem; }
-.sellers .selected .switch-mode, .choices .selected .switch-mode { opacity: 1; border-color: var(--accent); background: none; color: var(--accent); cursor: default; }
-.sellers [role='status'] p { margin: 0.7rem 0 0; font-size: 0.95rem; }
-.sellers form, .seller-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-top: 0.4rem; }
-.seller-links { justify-content: flex-start; }
-.sellers .quiet { padding: 0; }
-.price-entry { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.price-entry input, .price-entry select { min-height: 2.75rem; padding: 0 0.75rem; border: 1px solid var(--edge); border-radius: 0.5rem; background: var(--field); }
-.price-entry input { width: 10rem; }
-@media (max-width: 700px) {
-  .sellers li { grid-template-columns: minmax(0, 1fr); }
-  .ride .sellers .fare { display: block; text-align: left; }
-}
+.choices .selected .switch-mode { opacity: 1; border-color: var(--accent); background: none; color: var(--accent); cursor: default; }
 .choices .switch-mode { justify-self: stretch; padding-inline: 0.5rem; }
 .choices li:not(.selected) [aria-disabled='true'] { opacity: 0.6; cursor: default; }
 @container (max-width: 30rem) {

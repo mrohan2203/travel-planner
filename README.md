@@ -50,11 +50,11 @@ There is nothing to configure. To put it on a public server, see [Before real us
 
 With `google`, a one-way trip uses one search, sometimes two.
 
-### Comparing with the airline's own price
+### The airline's own price
 
-Each flight shows the price it was found at beside the airline's own, with the difference (`booking/sellers.ts`). The total follows the site you choose to book on. No airline offers its fares to every app, and airline websites block programs that read them, so there are three ways to get the airline's price:
+The page shows one price for each flight, the one it was found at, and the total uses it. The API can also look up the airline's own price (`POST /api/itineraries/:id/airline-prices`, `booking/sellers.ts`), but the page does not use it. No airline offers its fares to every app, and airline websites block programs that read them, so there are three ways to get the airline's price:
 
-- **Without a key, the default.** The flight keeps the live Kiwi.com price, and there is nothing to compare it with.
+- **Without a key, the default.** There is only the live Kiwi.com price.
 - **By itself, with `DUFFEL_ACCESS_TOKEN`.** Airlines sell their own fares through [Duffel](https://duffel.com), so this is the closest to the airline's price, with its bags, refund and change rules (`providers/live/duffelPrices.ts`). One search covers every flight on the route that day. It needs a live token, for which Duffel checks who you are, and [searches cost money](https://duffel.com/pricing) when few lead to orders. The app refuses the made-up prices of a test token. Tested only against answers shaped like Duffel's documentation.
 - **By itself, with `SERPAPI_API_KEY`.** The app reads the airline's entry in Google Flights' [booking options](https://serpapi.com/google-flights-booking-options) for exactly those flight numbers and dates (`providers/live/airlinePrices.ts`). It uses one search per flight on offer, so up to three each way. The [free plan](https://serpapi.com/pricing) of 250 a month covers about 80 one-way trips. This was tested only against answers shaped like SerpApi's documentation. With both keys, Duffel is asked first.
 
@@ -222,7 +222,7 @@ To change a number, edit `thresholds.ts` or set an environment variable: `walkMa
 
 ## Checkout
 
-**Check out** opens a payment page inside the app. The app links to no other website. The page lists every part with its price and where that price comes from, and one grand total.
+**Continue to payment**, or the Payment step at the top, opens a payment page inside the app. Anyone can open it, and the app asks for an account when you press Pay. The app links to no other website. The page lists every part with its price and where that price comes from, and one grand total.
 
 It is a simulation. It takes only the test card numbers that payment companies publish (`shared/testCards.ts`), so visitors cannot pay by mistake. The browser compares what is typed with that list and sends the server the card's name, never a number. One of the cards is always declined.
 

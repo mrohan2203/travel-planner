@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TestCardId } from '../../shared/testCards.ts';
 import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
 import { goesTo, journeyName, tripKey } from '../../shared/trip.ts';
 import { AccountDialog, type AccountStep } from './AccountDialog.tsx';
 import { AccountPage, isPast } from './AccountPage.tsx';
-import { ApiError, changeCosts, changeFlight, checkAirlinePrices, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
+import { ApiError, changeCosts, checkOut, checkPrice, chooseFlight, deleteBooking, emailTicket, enterDelay, getAccount, getBooking, getConfig, getWatches, keepTrip, pickFlight, planTrip, refreshStatus, replan, reportSegment, sendCheckoutEmails, signOut, startBooking, stopTracking, switchSegment, trackPrice } from './api.ts';
 import { BookingForm } from './BookingForm.tsx';
 import { BookingView } from './BookingView.tsx';
 import { CheckoutView } from './CheckoutView.tsx';
@@ -191,19 +192,6 @@ export function App() {
     return () => { stopped = true; clearTimeout(timer); };
   }, [inProgress]);
 
-  // Look up what the airlines charge once the plan is on screen, so that nobody waits for it.
-  const toCheck = config?.airlinePrices && itinerary && !booking ? itinerary.id : null;
-  const [checking, setChecking] = useState(false);
-  useEffect(() => {
-    if (!toCheck) return;
-    let stopped = false;
-    setChecking(true);
-    // Without an answer every price stays marked as not checked, and can be entered by hand.
-    checkAirlinePrices(toCheck).then((checked) => { if (!stopped) setItinerary((now) => (now?.id === checked.id ? checked : now)); }, () => {})
-      .finally(() => { if (!stopped) setChecking(false); });
-    return () => { stopped = true; setChecking(false); };
-  }, [toCheck]);
-
   // Bring a new itinerary or booking into view.
   const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}${paying === itinerary.id ? 'pay' : ''}`);
   useEffect(() => {
@@ -276,9 +264,16 @@ export function App() {
     setUrl(started.id);
     save(TRIP_KEY, started.id);
   });
-  const openCheckout = () => attempt(async () => {
-    const who = account?.confirmed ? account : await askToSignIn(account ? 'confirm' : 'sign-in', 'Sign in to check out. The confirmation and tickets are emailed to your account’s address.', true);
-    if (who?.confirmed) setPaying(itinerary!.id);
+  const openCheckout = () => { setError(null); setPaying(itinerary!.id); };
+  /** Pays for the trip. Anyone can look at the payment page, but the emails need an account to go to. */
+  const pay = (trip: Itinerary, name: string, card: TestCardId) => attempt(async () => {
+    const who = account?.confirmed ? account : await askToSignIn(account ? 'confirm' : 'sign-in', 'Sign in to finish. The confirmation and tickets are emailed to your account’s address.', true);
+    if (!who?.confirmed) return;
+    const paid = await checkOut(trip.id, { name, card, total: trip.totalFare });
+    setPaying(undefined);
+    setDay(false);
+    setBooking(paid);
+    setUrl(paid.id);
   });
   /** Plans a trip that was not typed into the form, so the form has to catch up. */
   const planOther = (request: TripRequest, start?: string) => {
@@ -341,6 +336,20 @@ export function App() {
   };
   const lists = itinerary ? withLists(itinerary) : [];
   const choosing = itinerary?.journeys.find((j) => j.direction === stage.list && lists.includes(j.direction));
+  const canPay = Boolean(config?.checkout && itinerary && !itinerary.held);
+  const atPayment = itinerary !== null && paying === itinerary.id;
+  const openStep = (next: Stage) => { setError(null); setPaying(undefined); setStage(next); };
+  const stepper = itinerary && (lists.length > 0 || canPay) && (
+    <Stepper busy={busy} steps={[
+      ...lists.map((d) => ({
+        key: d, name: itinerary.request.tripType === 'multi-city' ? journeyName(d, itinerary.request) : d === 'return' ? 'Returning flight' : 'Departing flight', current: !atPayment && stage.list === d,
+        detail: replanning ? undefined : stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
+        onOpen: () => openStep({ ...stage, list: d, back: !stage.list || stage.back }),
+      })),
+      { key: 'review', name: 'Whole trip', detail: 'Door to door', current: !atPayment && !stage.list, onOpen: () => openStep({ done: lists }) },
+      ...(canPay ? [{ key: 'payment', name: 'Payment', detail: 'Simulated, with a test card', current: atPayment, onOpen: choosing || replanning ? undefined : openCheckout }] : []),
+    ]} />
+  );
   const ticket = booking && config?.accounts && (
     <TicketEmail
       key={booking.id} booking={booking} account={account} email={config.email} onSend={() => sendTicket(booking)}
@@ -418,18 +427,15 @@ export function App() {
           />
         ) : booking ? (
           <BookingView booking={booking} emailMode={config?.email ?? null} onSendEmails={() => void attempt(async () => setBooking(await sendCheckoutEmails(booking.id)))} ticket={booking.payment ? undefined : ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))} onNewTrip={newTrip} />
-        ) : itinerary && paying === itinerary.id && account ? (
-          <CheckoutView
-            itinerary={itinerary} email={account.email} outbox={config?.email === 'outbox'} busy={busy} error={error} onClearError={() => setError(null)}
-            onBack={() => { setError(null); setPaying(undefined); }}
-            onPay={(name, card) => void attempt(async () => {
-              const paid = await checkOut(itinerary.id, { name, card, total: itinerary.totalFare });
-              setPaying(undefined);
-              setDay(false);
-              setBooking(paid);
-              setUrl(paid.id);
-            })}
-          />
+        ) : itinerary && atPayment ? (
+          <>
+            {stepper}
+            <CheckoutView
+              itinerary={itinerary} email={account?.confirmed ? account.email : undefined} outbox={config?.email === 'outbox'} busy={busy} error={error} onClearError={() => setError(null)}
+              onBack={() => { setError(null); setPaying(undefined); }}
+              onPay={(name, card) => void pay(itinerary, name, card)}
+            />
+          </>
         ) : itinerary ? (
           <>
             {!replanning && itinerary.avoidedServices.length > 0 && (
@@ -443,16 +449,7 @@ export function App() {
               </p>
             )}
             {itinerary.held && <Held itinerary={itinerary} held={itinerary.held} />}
-            {lists.length > 0 && (
-              <Stepper busy={busy} steps={[
-                ...lists.map((d) => ({
-                  key: d, name: itinerary.request.tripType === 'multi-city' ? journeyName(d, itinerary.request) : d === 'return' ? 'Returning flight' : 'Departing flight', current: stage.list === d,
-                  detail: replanning ? undefined : stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
-                  onOpen: () => { setError(null); setStage({ ...stage, list: d, back: !stage.list || stage.back }); },
-                })),
-                { key: 'review', name: 'Whole trip', detail: 'Door to door, then book', current: !stage.list, onOpen: () => { setError(null); setStage({ done: lists }); } },
-              ]} />
-            )}
+            {stepper}
             {!itinerary.held && itinerary.weekPrices && <WeekStrip key={tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} itinerary={itinerary} chosen={(replanning ?? itinerary.request).departDate} start={weekStart} busy={busy} onChoose={planOther} />}
             {dayFailed && error && <p className="notice" role="alert">That day did not load, so nothing has changed. {error.message}</p>}
             {replanning && <Reloading request={replanning} />}
@@ -477,12 +474,10 @@ export function App() {
                   {itinerary.journeys.map((j) => <JourneyView key={j.direction} journey={j} itinerary={itinerary} busy={busy} hourValue={{ usd: hourUsd, rate: itinerary.rates[itinerary.request.currency] ?? 1, onChange: changeHour }} onSwitch={(id) => attempt(async () => setItinerary(await switchSegment(itinerary.id, id)))}
                   onFlight={(id) => attempt(async () => setItinerary(await chooseFlight(itinerary.id, id)))}
                   onAllFlights={lists.includes(j.direction) ? () => { setError(null); setStage({ list: j.direction, back: true, done: lists }); } : undefined}
-                  prices={!config ? undefined : {
-                    checking, onSeller: (offerId, site) => void attempt(async () => setItinerary(await changeFlight(itinerary.id, offerId, { site }))),
-                  }} />)}</div>
+                  />)}</div>
                 <BookingForm
                   key={itinerary.id} itinerary={itinerary} traveler={traveler} onTravelerChange={(t) => { setTraveler(t); setError(null); }}
-                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book} onCheckout={config?.checkout && !itinerary.held ? () => void openCheckout() : undefined}
+                  onOtherSites={config?.bookingMode !== 'simulate'} simulated={config?.mockProviders ?? true} failureSimulation={config?.failureSimulation ?? false} busy={busy} error={dayFailed ? null : error} onBook={book} onCheckout={canPay ? openCheckout : undefined}
                   onCosts={(change) => void attempt(async () => {
                     setItinerary(await changeCosts(itinerary.id, change));
                     if ('cardFeePercent' in change) save(CARD_KEY, String(change.cardFeePercent));

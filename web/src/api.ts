@@ -76,10 +76,6 @@ export const getFlightDetails = (itineraryId: string, direction: Direction, offe
 /** Builds the journey around any flight of the full list. */
 export const pickFlight = (itineraryId: string, direction: Direction, offerId: string, bags?: Bags) =>
   call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/pick`, { body: { direction, offerId, bags } });
-/** Picks which of two known prices for a flight the total uses. */
-export const changeFlight = (itineraryId: string, offerId: string, change: { site: string }) =>
-  call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/flights/${encodeURIComponent(offerId)}`, { body: change });
-export const checkAirlinePrices = (itineraryId: string) => call<Itinerary>(`/itineraries/${encodeURIComponent(itineraryId)}/airline-prices`, { body: {} });
 export const startBooking = (body: { itineraryId: string; traveler?: Traveler; simulateFailureSegmentId?: string }) =>
   call<Booking>('/bookings', { body });
 /** Pays with a test card and books every part as a simulation. `card` is the name of a test card, never a number. */
