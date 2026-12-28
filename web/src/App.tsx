@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { TestCardId } from '../../shared/testCards.ts';
 import type { Account, AppConfig, Booking, Direction, HeldBooking, Itinerary, PriceWatch, Traveler, TripRequest } from '../../shared/types.ts';
 import { ANY_TIME, goesTo, journeyName, tripKey } from '../../shared/trip.ts';
@@ -10,13 +11,15 @@ import { BookingView } from './BookingView.tsx';
 import { CheckoutView } from './CheckoutView.tsx';
 import { ChecklistView } from './ChecklistView.tsx';
 import { Explore } from './Explore.tsx';
-import { FlightResults, flightInShort, Stepper } from './FlightResults.tsx';
+import { FlightResults, flightInShort, Stepper, type ListView } from './FlightResults.tsx';
 import { clockDate, MODE_LABEL } from './format.ts';
 import { Helper } from './Helper.tsx';
 import { JourneyView } from './JourneyView.tsx';
+import { closeDialogs, glide, type Way } from './motion.ts';
+import { usePages } from './pages.ts';
 import { PriceTracker, watchOf } from './PriceTracker.tsx';
 import { ReachMap } from './ReachMap.tsx';
-import { RouteMap, TripSummary, WorldMap } from './TripHeader.tsx';
+import { kmBetween, RouteMap, TripSummary, WorldMap } from './TripHeader.tsx';
 import { TicketEmail } from './TicketEmail.tsx';
 import { TripDay } from './TripDay.tsx';
 import { DEFAULT_HOUR_USD, TIME_WORTH_ON } from './TripExtras.tsx';
@@ -28,8 +31,6 @@ const POLL_MS = 400;
 const bookingInUrl = () => new URLSearchParams(location.hash.slice(1)).get('booking');
 const accountInUrl = () => location.hash === '#account';
 const dayInUrl = () => new URLSearchParams(location.hash.slice(1)).has('day');
-const setUrl = (bookingId?: string, day = false) =>
-  history.replaceState(null, '', bookingId ? `#booking=${bookingId}${day ? '&day=1' : ''}` : location.pathname);
 
 /** Kept in this browser, so the traveller sets each of these once. */
 function saved(key: string): string | null {
@@ -81,12 +82,22 @@ const flightOf = ({ journeys }: Itinerary, direction: Direction) => {
   return journey?.flightList?.find((f) => f.offerId === flight?.offerId) ?? flight;
 };
 
+/** What it takes to show a page again when the traveller goes back to it. */
+interface Page { itinerary: Itinerary | null; booking: Booking | null; stage: Stage; paying?: string; accountPage: boolean; day: boolean; exploring: boolean; loading: boolean }
+const HOME: Page = { itinerary: null, booking: null, stage: REVIEW, accountPage: false, day: false, exploring: false, loading: false };
+const [HOME_NAME, LOADING_NAME] = ['home', 'loading'] as const;
+
+/** Trips shorter than this may not have a flight, so no flight prices are promised while they load. */
+const SURE_TO_FLY_KM = 1000;
+
 /** Stands in for the results while the same page loads another search. */
-function Reloading({ request }: { request: TripRequest }) {
+function Reloading({ request, first }: { request: TripRequest; first?: boolean }) {
   const day = (date: string) => clockDate(`${date}T12:00`);
+  const flies = kmBetween([request.origin.lon, request.origin.lat], [request.destination.lon, request.destination.lat]) > SURE_TO_FLY_KM;
   return (
     <section className="reloading" aria-busy="true">
-      <h2 role="status">Loading results for {day(request.departDate)}{request.returnDate && ` to ${day(request.returnDate)}`}…</h2>
+      <h2 role="status">{first ? 'Finding the best ways for ' : 'Loading results for '}{day(request.departDate)}{request.returnDate && ` to ${day(request.returnDate)}`}…</h2>
+      {first && flies && <div className="reloading-top" aria-hidden="true"><span /><span /></div>}
       <div aria-hidden="true">{[0, 1, 2, 3].map((n) => <span key={n} />)}</div>
     </section>
   );
@@ -139,10 +150,30 @@ export function App() {
   /** The simulated checkout is on screen, for the itinerary with this ID. */
   const [paying, setPaying] = useState<string>();
   const results = useRef<HTMLDivElement>(null);
+  /** False until the trip or account in the address bar is open. */
+  const [ready, setReady] = useState(false);
+  const [opening] = useState(() => Boolean(bookingInUrl()) || accountInUrl());
+  /** Changes when the traveller goes back or forward, so that an answer they no longer wait for does not move them. */
+  const moves = useRef(0);
+  const attempts = useRef(0);
+  /** Going back shows a page where it was left, so it must not scroll to its top. */
+  const returning = useRef(false);
+  /** The newest version of each plan and booking, whichever page they were last seen on. */
+  const newest = useRef(new Map<string, Itinerary | Booking>());
+  if (itinerary) newest.current.set(itinerary.id, itinerary);
+  if (booking) newest.current.set(booking.id, booking);
+  /** Plans that are booked and trips that are deleted. Back does not lead to them. */
+  const closed = useRef(new Set<string>());
+  /** The filters, order and length of each list of flights, for when the traveller comes back to it. */
+  const listViews = useRef(new Map<string, ListView>());
 
   /** Resolves with the account once the traveller is signed in, or with undefined when they would rather not. */
   const askToSignIn = useCallback((start: AccountStep, reason?: string, mustConfirm = false) => new Promise<Account | undefined>((resolve) => {
-    setAsking({ start, reason, mustConfirm, finish: (got) => { setAsking(null); resolve(got); } });
+    const mine: Asking = { start, reason, mustConfirm, finish: (got) => {
+      resolve(got);
+      void closeDialogs().then(() => setAsking((now) => (now === mine ? null : now)));
+    } };
+    setAsking(mine);
   }), []);
 
   const load = useCallback(async () => {
@@ -152,17 +183,14 @@ export function App() {
       const who = settings.accounts ? await getAccount() : null;
       setAccount(who);
       setConfig(settings);
-      if (accountInUrl()) {
-        if (who) setAccountPage(true);
-        else setUrl();
-      }
+      if (accountInUrl() && who) setAccountPage(true);
       const id = bookingInUrl();
       if (id) {
         const open = () => getBooking(id).then(setBooking);
         await open().catch(async (e: unknown) => {
           const isPrivate = e instanceof ApiError && e.code === 'SIGN_IN' && settings.accounts;
-          if (!isPrivate || !(await askToSignIn('sign-in', e.message))) return setUrl();
-          await open().catch((problem: Error) => { setUrl(); setError({ message: problem.message }); });
+          if (!isPrivate || !(await askToSignIn('sign-in', e.message))) return;
+          await open().catch((problem: Error) => setError({ message: problem.message }));
         });
       }
       const last = !id && saved(TRIP_KEY);
@@ -170,6 +198,7 @@ export function App() {
         const trip = await getBooking(last).catch(() => null);
         if (trip && !trip.failure && Date.parse(trip.itinerary.journeys.at(-1)!.arriveAt) > Date.now()) setUpcoming(trip);
       }
+      setReady(true);
     } catch (e) {
       setStartError((e as Error).message);
     }
@@ -208,17 +237,62 @@ export function App() {
     // Moving to another step is no reason to ask again.
   }, [unfinished]);
 
-  // Bring a new itinerary or booking into view.
-  const shown = accountPage ? 'account' : booking?.id ?? (itinerary && `${itinerary.id} ${stage.list ?? ''}${paying === itinerary.id ? 'pay' : ''}`);
-  useEffect(() => {
-    const stay = keepPlace.current;
+  /** The first search is on its way, and the results page is already open for it. */
+  const loading = replanning !== null && !itinerary && !booking && !accountPage;
+  const atPayment = itinerary !== null && !booking && paying === itinerary.id;
+  const shown = accountPage ? 'account' : booking ? `booking ${booking.id} ${day}` : itinerary ? `${itinerary.id} ${atPayment ? 'pay' : stage.list ?? ''}` : loading ? LOADING_NAME : exploring ? 'explore' : HOME_NAME;
+
+  const showPage = (page: Page) => {
+    const plan = page.itinerary && ((newest.current.get(page.itinerary.id) as Itinerary | undefined) ?? page.itinerary);
+    // Back on the first screen, the form still holds the trip.
+    if (plan?.id !== itinerary?.id) {
+      if (!plan && itinerary) setAsked(itinerary.request);
+      setFormKey((n) => n + 1);
+      setWeekStart(undefined);
+    }
+    setItinerary(plan);
+    setBooking(page.booking && ((newest.current.get(page.booking.id) as Booking | undefined) ?? page.booking));
+    setStage(page.stage);
+    setPaying(page.paying);
+    setAccountPage(page.accountPage);
+    setDay(page.day);
+    setExploring(page.exploring);
+    setReplanning(null);
+    setEditing(false);
+    setError(null);
+    setDayFailed(false);
+    setBusy(false);
+  };
+  const pages = usePages<Page>({
+    ready, name: shown, state: { itinerary, booking, stage, paying, accountPage, day, exploring, loading },
+    url: accountPage ? '#account' : booking ? `#booking=${booking.id}${day ? '&day=1' : ''}` : location.pathname,
+    // A finished payment cannot be made again, and a search that is over has nothing to show.
+    replaces: (left) => left === LOADING_NAME || (booking !== null && itinerary !== null && left === `${itinerary.id} pay`),
+    onReturn: (page, y, back, animated) => {
+      moves.current++;
+      attempts.current++;
+      const gone = page.loading || (page.accountPage && !account) || (page.booking ? closed.current.has(page.booking.id) : page.itinerary !== null && closed.current.has(page.itinerary.id));
+      const show = () => { returning.current = true; showPage(gone ? HOME : page); };
+      const settle = () => { returning.current = false; scrollTo(0, gone ? 0 : y); };
+      if (animated) { flushSync(show); settle(); } else void glide(show, back ? 'back' : 'forward', settle);
+      return gone ? HOME_NAME : undefined;
+    },
+  });
+
+  // Bring a new page into view, and leave the traveller where they are when its start is already on screen.
+  const before = useRef(shown);
+  useLayoutEffect(() => {
+    const [stay, was] = [keepPlace.current, before.current];
     keepPlace.current = false;
-    if (!shown || stay) return;
+    before.current = shown;
+    if (stay || returning.current || shown === was || was === LOADING_NAME) return;
+    if (shown === HOME_NAME || shown === 'explore' || shown === LOADING_NAME) scrollTo(0, 0);
     results.current?.focus({ preventScroll: true });
-    results.current?.scrollIntoView({ block: 'start' });
+    if (results.current && results.current.getBoundingClientRect().top < 0) results.current.scrollIntoView({ block: 'start' });
   }, [shown]);
 
   const attempt = async (work: () => Promise<void>) => {
+    const turn = ++attempts.current;
     setBusy(true);
     setError(null);
     setDayFailed(false);
@@ -227,9 +301,9 @@ export function App() {
     } catch (e) {
       // Signed out somewhere else, or after 30 days.
       if (e instanceof ApiError && e.code === 'SIGN_IN') setAccount(null);
-      setError(toFieldError(e));
+      if (turn === attempts.current) setError(toFieldError(e));
     } finally {
-      setBusy(false);
+      if (turn === attempts.current) setBusy(false);
     }
   };
   // The switch in the list of flights shows whether this trip's price is tracked.
@@ -248,56 +322,59 @@ export function App() {
     setDay(false);
     setExploring(false);
     setEditing(false);
-    setUrl();
+    setPaying(undefined);
   };
-  const showDay = (trip: Booking, open: boolean) => {
+  const openPlan = (next: Itinerary) => glide(() => showItinerary(next), 'forward');
+  const showDay = (trip: Booking, open: boolean, way: Way = 'forward') => glide(() => {
     setBooking(trip);
     setAccountPage(false);
     setDay(open);
-    setUrl(trip.id, open);
-  };
-  /** `inPlace` keeps the traveller where they are: on the list, or on the whole trip. */
-  const plan = (request: TripRequest, inPlace = false) => attempt(async () => {
-    if (itinerary) setReplanning(request);
+  }, way);
+  /** `inPlace` keeps the traveller where they are: on the list, or on the whole trip. `prepare` changes what else has to change with it. */
+  const plan = (request: TripRequest, inPlace = false, prepare?: () => void) => attempt(async () => {
+    const move = ++moves.current;
+    const again = itinerary !== null;
+    // The results page opens at once, so that the wait is spent there.
+    await glide(() => { prepare?.(); setReplanning(request); }, again ? 'same' : 'forward');
     try {
       const next = await planTrip({ ...request, hourValueUsd: hourUsd, cardFeePercent: savedNumber(CARD_KEY, 0) });
-      const wholeTrip = inPlace && itinerary !== null && !stage.list;
-      keepPlace.current = inPlace && itinerary !== null;
-      showItinerary(next);
-      setFormKey((n) => n + 1);
-      if (wholeTrip) setStage({ done: withLists(next) });
+      if (move !== moves.current) return;
+      await glide(() => {
+        keepPlace.current = inPlace && again;
+        showItinerary(next);
+        setFormKey((n) => n + 1);
+        if (inPlace && again && !stage.list) setStage({ done: withLists(next) });
+        setReplanning(null);
+      });
     } catch (e) {
-      setDayFailed(inPlace && itinerary !== null);
+      if (move !== moves.current) return;
+      await glide(() => { setReplanning(null); setDayFailed(inPlace && again); }, again ? 'same' : 'back');
       throw e;
-    } finally {
-      setReplanning(null);
     }
   });
   const book = (simulateFailureSegmentId?: string) => attempt(async () => {
     const started = await startBooking({ itineraryId: itinerary!.id, ...(config?.bookingMode === 'simulate' ? { traveler, simulateFailureSegmentId } : {}) });
-    setBooking(started);
-    setDay(false);
-    setUrl(started.id);
+    closed.current.add(itinerary!.id);
     save(TRIP_KEY, started.id);
+    await showDay(started, false);
   });
-  const openCheckout = () => { setError(null); setPaying(itinerary!.id); };
+  const openCheckout = () => void glide(() => { setError(null); setPaying(itinerary!.id); }, 'forward');
   /** Pays for the trip. Anyone can look at the payment page, but the emails need an account to go to. */
   const pay = (trip: Itinerary, name: string, card: TestCardId) => attempt(async () => {
     const who = account?.confirmed ? account : await askToSignIn(account ? 'confirm' : 'sign-in', 'Sign in to finish. The confirmation and tickets are emailed to your account’s address.', true);
     if (!who?.confirmed) return;
     const paid = await checkOut(trip.id, { name, card, total: trip.totalFare });
-    setPaying(undefined);
-    setDay(false);
-    setBooking(paid);
-    setUrl(paid.id);
+    closed.current.add(trip.id);
+    await showDay(paid, false);
   });
   /** Plans a trip that was not typed into the form, so the form has to catch up. */
   const planOther = (request: TripRequest, start?: string) => {
-    setAccountPage(false);
-    setAsked(request);
-    setWeekStart(start);
-    if (!itinerary) setFormKey((n) => n + 1);
-    void plan(request, start !== undefined);
+    void plan(request, start !== undefined, () => {
+      setAccountPage(false);
+      setAsked(request);
+      setWeekStart(start);
+      if (!itinerary) setFormKey((n) => n + 1);
+    });
   };
   /** On to the next list that has not been seen, or to the whole trip. */
   const goOn = (trip: Itinerary, from: Direction) => {
@@ -312,31 +389,39 @@ export function App() {
   });
   const forget = (id: string) => attempt(async () => {
     await deleteBooking(id);
+    closed.current.add(id);
     try { localStorage.removeItem(TRIP_KEY); } catch { /* Nothing was saved. */ }
     newTrip();
   });
-  const newTrip = () => {
-    setAsked(undefined);
+  const clearPage = () => {
     setAccountPage(false);
     setBooking(null);
     setItinerary(null);
+    setPaying(undefined);
+    setReplanning(null);
+    setExploring(false);
     setError(null);
     setDay(false);
-    setUrl();
   };
-
-  const openAccountPage = () => {
-    setBooking(null);
-    setItinerary(null);
-    setError(null);
-    setDay(false);
-    setAccountPage(true);
-    history.replaceState(null, '', '#account');
+  const newTrip = () => void glide(() => { clearPage(); setAsked(undefined); }, 'back');
+  /** To the first screen, with the trip still in the form. */
+  const goHome = () => {
+    moves.current++;
+    attempts.current++;
+    void glide(() => {
+      const trip = replanning ?? (booking ? undefined : itinerary?.request);
+      clearPage();
+      setBusy(false);
+      if (trip) { setAsked(trip); setFormKey((n) => n + 1); }
+    }, 'back');
   };
+  const openAccountPage = () => void glide(() => { clearPage(); setAccountPage(true); }, 'forward');
   /** Leaves nothing of the account on the screen, or in a browser that someone else may use next. */
   const leaveAccount = () => {
     setAccount(null);
     setUpcoming(null);
+    pages.forget();
+    newest.current.clear();
     try { localStorage.removeItem(TRIP_KEY); } catch { /* Nothing was saved. */ }
     newTrip();
   };
@@ -353,16 +438,18 @@ export function App() {
   const lists = itinerary ? withLists(itinerary) : [];
   const choosing = itinerary?.journeys.find((j) => j.direction === stage.list && lists.includes(j.direction));
   const canPay = Boolean(config?.checkout && itinerary && !itinerary.held);
-  const atPayment = itinerary !== null && paying === itinerary.id;
-  const openStep = (next: Stage) => { setError(null); setPaying(undefined); setStage(next); };
+  const openStep = (next: Stage, way: Way) => void glide(() => { setError(null); setPaying(undefined); setStage(next); }, way);
+  /** Lists come first, then the whole trip, then the payment. */
+  const place = (list?: Direction) => (list ? lists.indexOf(list) : lists.length);
+  const placeNow = atPayment ? lists.length + 1 : place(stage.list);
   const stepper = itinerary && (lists.length > 0 || canPay) && (
     <Stepper busy={busy} steps={[
       ...lists.map((d) => ({
         key: d, name: itinerary.request.tripType === 'multi-city' ? journeyName(d, itinerary.request) : d === 'return' ? 'Returning flight' : 'Departing flight', current: !atPayment && stage.list === d,
         detail: replanning ? undefined : stage.done.includes(d) || !stage.list ? flightInShort(flightOf(itinerary, d)) : 'Choose a flight',
-        onOpen: () => openStep({ ...stage, list: d, back: !stage.list || stage.back }),
+        onOpen: () => openStep({ ...stage, list: d, back: !stage.list || stage.back }, place(d) < placeNow ? 'back' : 'forward'),
       })),
-      { key: 'review', name: 'Whole trip', detail: 'Door to door', current: !atPayment && !stage.list, onOpen: () => openStep({ done: lists }) },
+      { key: 'review', name: 'Whole trip', detail: 'Door to door', current: !atPayment && !stage.list, onOpen: () => openStep({ done: lists }, atPayment ? 'back' : 'forward') },
       ...(canPay ? [{ key: 'payment', name: 'Payment', detail: 'Simulated, with a test card', current: atPayment, onOpen: choosing || replanning || searching === 'open' ? undefined : openCheckout }] : []),
     ]} />
   );
@@ -375,36 +462,43 @@ export function App() {
     />
   );
 
+  /** What is asked for, once there is a page for it. */
+  const trip = booking || accountPage ? undefined : loading ? replanning! : itinerary ? replanning ?? itinerary.request : undefined;
+  /** The form is put away while it is worked on, and comes back when that fails. */
+  const formOpen = editing && !replanning;
+  /** A trip or account from the address bar is still on its way. */
+  const early = opening && !ready && !booking && !accountPage && !startError;
+
   return (
     <>
-      <header className={`hero${booking || accountPage ? ' compact' : itinerary ? ' planned' : ' home'}`}>
-        {!booking && !accountPage && (itinerary ? !editing && <RouteMap itinerary={itinerary} /> : <WorldMap />)}
+      <header className={`hero${booking || accountPage || early ? ' compact' : trip ? ` planned${choosing || loading || atPayment ? ' choosing' : ''}` : ' home'}`}>
+        {!booking && !accountPage && !early && (trip ? !formOpen && <RouteMap itinerary={itinerary} request={trip} /> : <WorldMap />)}
         <div className="wrap">
-          <div className="top"><h1><svg className="mark" viewBox="0 0 32 32" aria-hidden="true"><path className="mark-line" d="M9 23 23 9" /><circle cx="8" cy="24" r="5" /><path d="M19 3h10v10H19z" /></svg>Door to Door</h1>
+          <div className="top"><h1><button type="button" className="home-link" disabled={shown === HOME_NAME} onClick={goHome}><svg className="mark" viewBox="0 0 32 32" aria-hidden="true"><path className="mark-line" d="M9 23 23 9" /><circle cx="8" cy="24" r="5" /><path d="M19 3h10v10H19z" /></svg>Door to Door</button></h1>
             {config?.accounts && (account
               ? <button type="button" className="on-band" aria-current={accountPage ? 'page' : undefined} onClick={openAccountPage}>My trips</button>
               : <button type="button" className="on-band" onClick={() => void askToSignIn('sign-in')}>Sign in</button>)}
           </div>
-          {!booking && !itinerary && !accountPage && (
+          {!booking && !trip && !accountPage && !early && (
             <>
               <p className="headline">Plan the whole trip, door to door</p>
               <p className="lede">Cabs, trains and flights between two addresses, with one total for all of it.</p>
             </>
           )}
-          {!booking && itinerary && <TripSummary request={replanning ?? itinerary.request} editing={editing} onEdit={() => setEditing(!editing)} />}
-          {config && !booking && !accountPage && (
-            <div hidden={Boolean(itinerary) ? !editing : exploring}>
-              <TripForm key={formKey} config={config} initial={itinerary?.request ?? asked} busy={busy} error={itinerary && !editing ? null : error} onSubmit={(request) => { setWeekStart(undefined); return plan(request); }} />
+          {!booking && !accountPage && trip && <TripSummary request={trip} editing={formOpen} onEdit={loading ? goHome : () => void glide(() => setEditing(!editing))} />}
+          {config && !booking && !accountPage && !early && (
+            <div hidden={trip ? !formOpen : exploring}>
+              <TripForm key={formKey} config={config} initial={itinerary?.request ?? asked} busy={busy} error={itinerary && !editing ? null : error} onSubmit={(request) => plan(request, false, () => { setWeekStart(undefined); setAsked(request); })} />
             </div>
           )}
-          {config && !booking && !accountPage && !itinerary && (exploring
-            ? <ReachMap config={config} busy={busy} onPlan={planOther} onClose={() => { setExploring(false); setError(null); }} />
-            : <p className="reach-offer">No destination yet? <button type="button" className="on-band" onClick={() => setExploring(true)}>How far can I get?</button></p>)}
-          {upcoming && !booking && !itinerary && !accountPage && (
+          {config && !booking && !accountPage && !trip && !early && (exploring
+            ? <ReachMap config={config} busy={busy} onPlan={planOther} onClose={() => void glide(() => { setExploring(false); setError(null); }, 'back')} />
+            : <p className="reach-offer">No destination yet? <button type="button" className="on-band" onClick={() => void glide(() => setExploring(true), 'forward')}>How far can I get?</button></p>)}
+          {upcoming && !booking && !trip && !accountPage && (
             <p className="upcoming">
               Your trip to <b>{goesTo(upcoming.itinerary.request)}</b>
-              <button type="button" className="secondary" onClick={() => showDay(upcoming, true)}>Open trip day</button>
-              <button type="button" className="quiet" onClick={() => showDay(upcoming, false)}>See bookings</button>
+              <button type="button" className="secondary" onClick={() => void showDay(upcoming, true)}>Open trip day</button>
+              <button type="button" className="quiet" onClick={() => void showDay(upcoming, false)}>See bookings</button>
             </p>
           )}
           {startError && (
@@ -420,9 +514,11 @@ export function App() {
             onSearch={(search) => {
               // A search saved while the form still had a time is planned for the whole day too.
               if (!isPast(search)) return planOther({ ...search.request, earliestTime: ANY_TIME, arriveBy: undefined });
-              newTrip();
-              setAsked({ ...search.request, departDate: '', returnDate: undefined, more: search.request.more?.map((leg) => ({ ...leg, departDate: '' })) });
-              setFormKey((n) => n + 1);
+              void glide(() => {
+                clearPage();
+                setAsked({ ...search.request, departDate: '', returnDate: undefined, more: search.request.more?.map((leg) => ({ ...leg, departDate: '' })) });
+                setFormKey((n) => n + 1);
+              }, 'forward');
             }}
             onConfirm={() => void askToSignIn('confirm', undefined, true)}
             onSignOut={() => void attempt(async () => { await signOut(); leaveAccount(); })} onDeleted={leaveAccount}
@@ -432,24 +528,24 @@ export function App() {
             booking={booking} statusSource={config?.flightStatus ?? null} busy={busy} error={error?.message ?? null}
             onDelay={(change) => void attempt(async () => setBooking(await enterDelay(booking.id, change)))}
             onRefresh={() => void refreshStatus(booking.id).then((b) => setBooking((now) => (now?.id === b.id ? b : now)), () => {})}
-            onBack={() => showDay(booking, false)}
+            onBack={() => void showDay(booking, false, 'back')}
           />
         ) : booking?.mode === 'links' ? (
           <ChecklistView
-            key={booking.id} booking={booking} ticket={ticket} busy={busy} error={error?.message ?? null} onNewTrip={newTrip} onDelete={() => void forget(booking.id)} onTripDay={() => showDay(booking, true)}
+            key={booking.id} booking={booking} ticket={ticket} busy={busy} error={error?.message ?? null} onNewTrip={newTrip} onDelete={() => void forget(booking.id)} onTripDay={() => void showDay(booking, true)}
             onReport={(id, report) => attempt(async () => setBooking(await reportSegment(booking.id, id, report)))}
             onCheckPrice={(id) => checkPrice(booking.id, id).then((b) => setBooking((now) => (now?.id === b.id ? b : now)), () => {})}
             currencies={config?.currencies ?? [booking.itinerary.request.currency]}
-            onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))}
+            onReplan={() => attempt(async () => openPlan(await replan(booking.id)))}
           />
         ) : booking ? (
-          <BookingView booking={booking} emailMode={config?.email ?? null} onSendEmails={() => void attempt(async () => setBooking(await sendCheckoutEmails(booking.id)))} ticket={booking.payment ? undefined : ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => showItinerary(await replan(booking.id)))} onNewTrip={newTrip} />
+          <BookingView booking={booking} emailMode={config?.email ?? null} onSendEmails={() => void attempt(async () => setBooking(await sendCheckoutEmails(booking.id)))} ticket={booking.payment ? undefined : ticket} simulated={config?.mockProviders ?? true} busy={busy} error={error?.message ?? null} onReplan={() => attempt(async () => openPlan(await replan(booking.id)))} onNewTrip={newTrip} />
         ) : itinerary && atPayment ? (
           <>
             {stepper}
             <CheckoutView
               itinerary={itinerary} email={account?.confirmed ? account.email : undefined} outbox={config?.email === 'outbox'} busy={busy} error={error} onClearError={() => setError(null)}
-              onBack={() => { setError(null); setPaying(undefined); }}
+              onBack={() => openStep(stage, 'back')}
               onPay={(name, card) => void pay(itinerary, name, card)}
             />
           </>
@@ -462,14 +558,14 @@ export function App() {
               <p className="notice">
                 Live fares did not load, so these flights and prices are estimates. They may not be on sale that day.
                 {/* Planning again starts afresh, so it is not offered once something is booked. */}
-                {!itinerary.held && <> <button type="button" className="quiet" aria-disabled={busy} onClick={() => { if (!busy) void attempt(async () => showItinerary(await planTrip({ ...itinerary.request, hourValueUsd: hourUsd, cardFeePercent: savedNumber(CARD_KEY, 0) }))); }}>{busy ? 'Trying…' : 'Try live fares again'}</button></>}
+                {!itinerary.held && <> <button type="button" className="quiet" aria-disabled={busy} onClick={() => { if (!busy) void attempt(async () => openPlan(await planTrip({ ...itinerary.request, hourValueUsd: hourUsd, cardFeePercent: savedNumber(CARD_KEY, 0) }))); }}>{busy ? 'Trying…' : 'Try live fares again'}</button></>}
               </p>
             )}
             {itinerary.held && <Held itinerary={itinerary} held={itinerary.held} />}
             {stepper}
             {!itinerary.held && itinerary.weekPrices && <WeekStrip key={tripKey({ ...itinerary.request, departDate: '', returnDate: undefined })} itinerary={itinerary} chosen={(replanning ?? itinerary.request).departDate} start={weekStart} busy={busy} onChoose={planOther} />}
             {dayFailed && error && <p className="notice" role="alert">That day did not load, so nothing has changed. {error.message}</p>}
-            {replanning && <Reloading request={replanning} />}
+            {replanning && <Reloading key={tripKey(replanning)} request={replanning} />}
             {/* Hidden and not taken away, so that nothing is lost when the new search fails. */}
             <div hidden={replanning !== null}>
               {choosing ? (
@@ -479,11 +575,15 @@ export function App() {
                   tracker={config?.accounts && config.liveFlights && choosing.flightList!.some((f) => f.quote.kind === 'live')
                     && <PriceTracker on={watchOf(watches, itinerary) !== undefined} confirmed={account?.confirmed ?? false} config={config} busy={busy || searching !== null} onChange={(on) => void track(on)} />}
                   onPick={(offerId, bags) => void attempt(async () => {
+                    const move = moves.current;
                     const next = await pickFlight(itinerary.id, choosing.direction, offerId, bags);
-                    setItinerary(next);
-                    goOn(next, choosing.direction);
+                    newest.current.set(next.id, next);
+                    if (move !== moves.current) return setItinerary((now) => (now?.id === next.id ? next : now));
+                    await closeDialogs();
+                    await glide(() => { setItinerary(next); goOn(next, choosing.direction); }, 'forward');
                   })}
-                  onSkip={() => { setError(null); setStage({ done: lists }); }}
+                  onSkip={() => openStep({ done: lists }, 'forward')}
+                  views={listViews.current}
                 />
               ) : <div className="columns">
                 <div>
@@ -500,7 +600,7 @@ export function App() {
               </div>}
             </div>
           </>
-        ) : null}
+        ) : loading ? <Reloading request={replanning!} first /> : early ? <div className="reloading" aria-busy="true"><div aria-hidden="true"><span /><span /></div></div> : null}
       </main>
       {asking && config && (
         <AccountDialog
@@ -529,7 +629,7 @@ export function App() {
             if (answer.booking) setBooking(answer.booking);
             if (answer.itinerary) {
               // A plan for other days or people is a new one, and the form has to follow it.
-              if (answer.itinerary.id !== itinerary?.id || booking) { setAsked(answer.itinerary.request); setWeekStart(undefined); setFormKey((n) => n + 1); showItinerary(answer.itinerary); }
+              if (answer.itinerary.id !== itinerary?.id || booking) { const next = answer.itinerary; void glide(() => { setAsked(next.request); setWeekStart(undefined); setFormKey((n) => n + 1); showItinerary(next); }, 'forward'); }
               else setItinerary(answer.itinerary);
             }
           }}

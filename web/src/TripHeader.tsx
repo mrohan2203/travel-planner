@@ -15,7 +15,7 @@ interface Padding { top: number; right: number; bottom: number; left: number }
 const SHORTEST_KM = 250;
 const KM_PER_DEGREE = 111.2;
 
-const kmBetween = (a: Spot, b: Spot) => greatCircle(a, b).reduce((sum, [lon, lat], i, line) => {
+export const kmBetween = (a: Spot, b: Spot) => greatCircle(a, b).reduce((sum, [lon, lat], i, line) => {
   const [lon0, lat0] = line[Math.max(0, i - 1)]!;
   return sum + Math.hypot((lon - lon0) * Math.cos(lat * RAD), lat - lat0) * KM_PER_DEGREE;
 }, 0);
@@ -114,15 +114,20 @@ export const WorldMap = () => <Map className="world" hops={WORLD_HOPS} pins={WOR
 
 /** On a wide screen the map runs behind the trip's name, so the route keeps to the right of it. */
 const besideName = (width: number, height: number): Padding =>
-  width < 768 ? { top: 34, right: 30, bottom: 30, left: 30 } : { top: Math.min(48, height / 5), right: Math.max(48, (width - 1152) / 2 + 24), bottom: 36, left: Math.max(24, (width - 1152) / 2) + 460 };
+  width < 768 ? { top: 34, right: 30, bottom: 30, left: 30 } : { top: Math.min(48, height / 5), right: Math.max(48, (width - 1152) / 2 + 24) + 110, bottom: 36, left: Math.max(24, (width - 1152) / 2) + 560 };
 
 /** The journeys on a map. Left out for a trip within one region, where the coastline says nothing. */
-export function RouteMap({ itinerary }: { itinerary: Itinerary }) {
-  const segments = itinerary.journeys.flatMap((j) => j.segments);
+/** Before the plan is there, it shows the way from door to door. */
+export function RouteMap({ itinerary, request }: { itinerary: Itinerary | null; request: TripRequest }) {
+  const segments = useMemo(() => itinerary?.journeys.flatMap((j) => j.segments) ?? [], [itinerary]);
   const airports = useAirports(segments);
 
   const { hops, pins } = useMemo(() => {
     const spot = ({ lon, lat }: { lon: number; lat: number }): Spot => [lon, lat];
+    if (!itinerary) {
+      const ways = legsOf(request).map((leg): Hop => ({ from: spot(leg.origin), to: spot(leg.destination) }));
+      return { hops: ways, pins: ways.flatMap((way) => [way.from, way.to]).map((at) => ({ at, name: '' })) };
+    }
     const names: Record<string, Spot> = {};
     const all = segments.flatMap((s): Hop[] => {
       const ends = { from: spot(s.from), to: spot(s.to) };
@@ -140,10 +145,10 @@ export function RouteMap({ itinerary }: { itinerary: Itinerary }) {
       return line.slice(1).map((to, i) => ({ from: line[i]!, to }));
     });
     return { hops: all, pins: Object.entries(names).map(([name, at]) => ({ name, at })) };
-  }, [itinerary, airports]);
+  }, [itinerary, segments, request, airports]);
 
   if (!hops.length || Math.max(...hops.map((h) => kmBetween(h.from, h.to))) < SHORTEST_KM) return null;
-  return <Map className="route-map" hops={hops} pins={pins} pad={besideName} label={`Map of the route: ${pins.map((p) => p.name).join(', ')}`} />;
+  return <Map className="route-map" hops={hops} pins={pins} pad={besideName} label={itinerary ? `Map of the route: ${pins.map((p) => p.name).join(', ')}` : 'Map of the way there'} />;
 }
 
 /** What was asked for, in place of the form. */
@@ -158,8 +163,10 @@ export function TripSummary({ request: r, editing, onEdit }: { request: TripRequ
   ].filter(Boolean);
   return (
     <div className="trip-summary">
-      <p className="trip-name">{r.origin.label} <span>to</span> {goesTo(r)}</p>
-      <ul>{facts.map((f) => <li key={f as string}>{f}</li>)}</ul>
+      <div>
+        <p className="trip-name">{r.origin.label} <span>to</span> {goesTo(r)}</p>
+        <ul>{facts.map((f) => <li key={f as string}>{f}</li>)}</ul>
+      </div>
       <button type="button" className="on-band" aria-expanded={editing} onClick={onEdit}>{editing ? 'Close' : 'Edit trip'}</button>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { journeyPrefix } from '../../shared/trip.ts';
 import { partyOf, partyText } from '../../shared/party.ts';
 import type { Itinerary, Traveler } from '../../shared/types.ts';
@@ -26,6 +26,15 @@ interface Props {
 
 export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSites, simulated, failureSimulation, busy, error, onCosts, onBook, onCheckout }: Props) {
   const id = useId();
+  const pay = useRef<HTMLButtonElement>(null);
+  /** The button is on screen, so the bar at the bottom of a phone is not needed. */
+  const [seen, setSeen] = useState(true);
+  useEffect(() => {
+    if (!pay.current) return;
+    const watcher = new IntersectionObserver(([entry]) => setSeen(entry!.isIntersecting));
+    watcher.observe(pay.current);
+    return () => watcher.disconnect();
+  }, [onCheckout !== undefined]);
   const [failing, setFailing] = useState('');
   const bookable = itinerary.journeys.flatMap((j) =>
     j.segments.filter((s) => s.mode !== 'walk').map((s) => ({ s, name: `${journeyPrefix(j, itinerary.request)}${MODE_LABEL[s.mode]}, ${s.serviceName}` })),
@@ -76,7 +85,7 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
         )}
         {onCheckout ? (
           <>
-            <button type="button" className="primary" disabled={busy} onClick={onCheckout}>Continue to payment</button>
+            <button ref={pay} type="button" className="primary" disabled={busy} onClick={onCheckout}>Continue to payment</button>
             <p className="small">You pay on the next page, in this app. It is a simulation with a test card, so nothing is charged and nothing is really booked.</p>
           </>
         ) : (!onOtherSites || itinerary.held) ? (
@@ -85,6 +94,12 @@ export function BookingForm({ itinerary, traveler, onTravelerChange, onOtherSite
         {error && !nameError && !emailError && <p className="error" role="alert">{error.message}</p>}
       </form>
       <SaveShare itinerary={itinerary} />
+      {onCheckout && (
+        <div className="trip-bar" inert={seen}>
+          <p><b>{formatTotal(itinerary.totalFare, bookable.map((b) => b.s))}</b><span>Whole trip</span></p>
+          <button type="button" className="primary" disabled={busy} onClick={onCheckout}>Continue to payment</button>
+        </div>
+      )}
     </aside>
   );
 }

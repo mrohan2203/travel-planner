@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { partyOf, partyText, peopleIn } from '../../shared/party.ts';
 import type { Itinerary, TripRequest, WeekDay, WeekPrices } from '../../shared/types.ts';
 import { getWeek } from './api.ts';
@@ -7,6 +7,9 @@ import { clockDate, formatMoney } from './format.ts';
 const DAYS = 7;
 export const shiftDate = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const label = (date: string) => clockDate(`${date}T12:00`);
+
+/** Weeks that loaded in full, so that going back a step does not ask for them again. */
+const loaded = new Map<string, WeekPrices>();
 
 /** The lowest flight price on seven days. It loads by itself after a plan, and any day can be planned with one press. */
 export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
@@ -18,8 +21,8 @@ export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
   onChoose: (request: TripRequest, start: string) => void;
 }) {
   const { id, request } = itinerary;
-  const [week, setWeek] = useState<WeekPrices | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [week, setWeek] = useState<WeekPrices | null>(() => loaded.get(`${id} ${start ?? ''}`) ?? null);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>(week ? 'ready' : 'loading');
   /** Only the last request may change the screen. */
   const latest = useRef(0);
   const load = useCallback(async (from?: string) => {
@@ -28,6 +31,7 @@ export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
     const found = await getWeek(id, from).catch(() => null);
     if (mine !== latest.current) return;
     if (found) setWeek(found);
+    if (found?.days.every((d) => d.price !== undefined)) loaded.set(`${id} ${from ?? ''}`, found);
     setState(found && found.days.some((d) => d.price !== undefined) ? 'ready' : 'failed');
   }, [id]);
   useEffect(() => {
@@ -41,6 +45,13 @@ export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
   }, [load]);
 
   const loading = state === 'loading';
+  // On a phone the days are in a row that scrolls sideways, with the chosen one in the middle.
+  const row = useRef<HTMLOListElement>(null);
+  const firstShown = week?.days[0]?.departDate;
+  useLayoutEffect(() => {
+    const own = row.current?.querySelector<HTMLElement>('.own');
+    if (own) row.current!.scrollLeft = own.offsetLeft - (row.current!.clientWidth - own.offsetWidth) / 2;
+  }, [chosen, firstShown]);
   const days: WeekDay[] = week?.days ?? Array.from({ length: DAYS }, (_, i) => ({ departDate: shiftDate(start ?? request.departDate, start ? i : i - 3) }));
   const first = days[0]!.departDate;
   const prices = week?.days.flatMap((d) => (d.price ? [d.price.amountMinor] : [])) ?? [];
@@ -55,7 +66,7 @@ export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
         <button type="button" className="quiet" disabled={loading || first <= today} onClick={() => void load(shiftDate(first, -DAYS))}>Earlier</button>
         <button type="button" className="quiet" disabled={loading} onClick={() => void load(shiftDate(first, DAYS))}>Later</button>
       </div>
-      <ol className={loading ? 'waiting' : undefined}>
+      <ol ref={row} className={loading ? 'waiting' : undefined}>
         {days.map((d) => {
           const own = d.departDate === chosen;
           const { price, returnDate } = d;
@@ -69,7 +80,7 @@ export function WeekStrip({ itinerary, chosen, start, busy, onChoose }: {
                 onClick={() => onChoose({ ...request, departDate: d.departDate, ...(returnDate ? { returnDate } : {}) }, first)}
               >
                 <span className="week-day">{label(d.departDate)}{returnDate && <small>to {label(returnDate)}</small>}</span>
-                <b>{shown}</b>
+                <b className={loading ? 'price-waiting' : undefined}>{shown}</b>
                 <small>{own ? 'Your day' : best ? 'Lowest' : ''}</small>
               </button>
             </li>

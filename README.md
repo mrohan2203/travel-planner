@@ -102,6 +102,12 @@ After a search, the app goes through one list per journey and then the whole tri
 - **Cabins** are asked from the flight source. Estimated fares in the higher cabins are a rough guess.
 - **Multi-city** takes up to four trips. It has no 7-day prices or stay on the way.
 
+### Moving between steps
+
+- Plan trip opens the results page at once, and the results fill in there.
+- Each step has its own place in the browser's history (`web/src/pages.ts`). Back and Forward keep the filters, the order and the place on the page. A paid plan is skipped, so it cannot be paid twice.
+- Steps glide into each other, and rows slide when the list is sorted or filtered (`web/src/motion.ts`). Browsers without view transitions, and people who ask their device for less motion, get a plain change.
+
 ### Tracked prices
 
 **Track this price** keeps the lowest live price of a trip in the account, for up to five trips (`server/src/account/watches.ts`). Prices older than six hours are looked up when the owner opens My trips. With `CRON_SECRET` set on Vercel, `/api/cron/prices` also runs once a day. An email goes out when the price is 5% or more below the last one told, only through a real mail server and only to a confirmed address.

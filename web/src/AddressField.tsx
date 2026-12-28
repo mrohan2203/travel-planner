@@ -13,6 +13,7 @@ interface Props {
 export interface AddressFieldHandle {
   /** Opens the matches for text that was typed but not picked. False when there is no such text. */
   offer(): boolean;
+  focus(): void;
 }
 
 const DEBOUNCE_MS = 250;
@@ -106,6 +107,7 @@ export function AddressField({ label, value, onChange, error, ref }: Props) {
   };
 
   useImperativeHandle(ref, () => ({
+    focus: () => input.current?.focus(),
     offer() {
       if (value || text.trim().length < 2) return false;
       input.current?.focus();

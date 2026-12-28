@@ -6,6 +6,7 @@ import { airlinesOf, answersFor, answerTo, arriveLocal, carryOver, DAY_PARTS, da
 import type { Bags, FlightDetails, Itinerary, Journey, ListedFlight } from '../../shared/types.ts';
 import { getFlightDetails } from './api.ts';
 import { clockDate, clockTime, formatDuration, formatMoney, QUOTE_LABEL, stopsLabel } from './format.ts';
+import { afterClosing, useSlidingRows } from './motion.ts';
 import { Flights } from './JourneyView.tsx';
 import { rightsInShort } from './Rights.tsx';
 import { stopWarnings } from './TripExtras.tsx';
@@ -50,6 +51,9 @@ export const Stepper = ({ steps, busy }: { steps: Step[]; busy: boolean }) => (
 export const flightInShort = (f: ListedFlight | undefined) =>
   f && `${clockTime(departLocal(f))} ${f.from.code} to ${clockTime(arriveLocal(f))} ${f.to.code}, ${airlinesOf(f).join(' and ')}`;
 
+/** How the traveller left a list of flights. */
+export interface ListView { filter: FlightFilter; sort: Sort; pages: number }
+
 interface Props {
   itinerary: Itinerary;
   journey: Journey;
@@ -63,14 +67,19 @@ interface Props {
   onPick: (offerId: string, bags?: Bags) => void;
   /** Goes on with the flights the app recommends. */
   onSkip: () => void;
+  /** Where each list keeps its filters and order while another step is open. */
+  views: Map<string, ListView>;
 }
 
-export function FlightResults({ itinerary, journey, pickedId, busy, searching, error, tracker, onPick, onSkip }: Props) {
+export function FlightResults({ itinerary, journey, pickedId, busy, searching, error, tracker, onPick, onSkip, views }: Props) {
   const { request } = itinerary;
   const list = journey.flightList!;
-  const [filter, setFilter] = useState<FlightFilter>(NO_FILTER);
-  const [sort, setSort] = useState<Sort>('recommended');
-  const [pages, setPages] = useState(1);
+  const viewKey = `${itinerary.id} ${journey.direction}`;
+  const left = views.get(viewKey);
+  const [filter, setFilter] = useState<FlightFilter>(() => left?.filter ?? NO_FILTER);
+  const [sort, setSort] = useState<Sort>(left?.sort ?? 'recommended');
+  const [pages, setPages] = useState(left?.pages ?? 1);
+  useEffect(() => { views.set(viewKey, { filter, sort, pages }); }, [views, viewKey, filter, sort, pages]);
   const [open, setOpen] = useState<ListedFlight | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Another day brings another list. The filters and the order stay.
@@ -84,6 +93,9 @@ export function FlightResults({ itinerary, journey, pickedId, busy, searching, e
   const change = (next: Partial<FlightFilter>) => { setFilter({ ...filter, ...next }); setPages(1); };
 
   const found = useMemo(() => sortFlights(filterFlights(list, filter), sort), [list, filter, sort]);
+  const visible = found.slice(0, pages * PAGE);
+  const rows = useRef<HTMLUListElement>(null);
+  useSlidingRows(rows, visible.map((f) => f.offerId).join('\n'));
   const cheapest = lowestOf(list)?.offerId;
   const fastest = useMemo(() => Math.min(...list.map((f) => f.durationMin)), [list]);
   const title = journey.direction === 'return' ? 'Choose a returning flight' : request.tripType === 'multi-city' ? `Choose a flight for ${journeyName(journey.direction, request).toLowerCase()}` : 'Choose a departing flight';
@@ -125,8 +137,8 @@ export function FlightResults({ itinerary, journey, pickedId, busy, searching, e
         {found.length === 0 && (
           <div className="no-flights"><p>No flight fits all of these filters.</p><button type="button" className="secondary" onClick={() => change({ ...NO_FILTER, maxMin: undefined })}>Clear all filters</button></div>
         )}
-        <ul>
-          {found.slice(0, pages * PAGE).map((f) => (
+        <ul ref={rows}>
+          {visible.map((f) => (
             <FlightRow key={f.offerId} flight={f} forAll={peopleIn(party) > 1} onOpen={() => setOpen(f)}
               badges={[...(f.offerId === pickedId ? ['Your pick'] : []), ...(f === list[0] ? ['Recommended'] : []), ...(f.offerId === cheapest ? ['Cheapest'] : []), ...(f.durationMin === fastest ? ['Fastest'] : [])]} />
           ))}
@@ -144,7 +156,7 @@ function FlightRow({ flight: f, badges, forAll, onOpen }: { flight: ListedFlight
   const changes = (f.flights ?? []).slice(0, -1).map((leg) => `${leg.layoverMin === undefined ? '' : `${formatDuration(leg.layoverMin)} in `}${leg.to.code}`);
   const tight = !f.oneTicket && stopsOf(f) > 0 && airlines.length > 1;
   return (
-    <li>
+    <li data-row={f.offerId}>
       <button type="button" className="flight-row" aria-haspopup="dialog" onClick={onOpen}>
         {/* A code in place of a logo, which belongs to the airline. */}
         <span className="airline-code" aria-hidden="true">{f.flights?.[0]?.number?.split(' ')[0] ?? airlines[0]?.slice(0, 2) ?? '✈'}</span>
@@ -243,6 +255,8 @@ function FlightPanel({ itinerary, journey, flight, busy, error, onPick, onClose 
   const dialog = useRef<HTMLDialogElement>(null);
   const [details, setDetails] = useState<FlightDetails | null>(null);
   const [problem, setProblem] = useState('');
+  /** The fare that was pressed, so that only its button says it is working. */
+  const [pressed, setPressed] = useState<number>();
   const [tries, setTries] = useState(0);
   useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
   useEffect(() => {
@@ -258,7 +272,7 @@ function FlightPanel({ itinerary, journey, flight, busy, error, onPick, onClose 
   const fares = details?.fares ?? [{ asked: flight.bags ?? { cabin: 0, checked: 0 }, bags: flight.bags, price: flight.fareInDisplayCurrency, quote: flight.quote }];
   const many = peopleIn(partyOf(itinerary.request)) > 1;
   return (
-    <dialog ref={dialog} className="flight-panel" aria-labelledby="panel-title" onClose={onClose} onClick={(e) => { if (e.target === e.currentTarget) dialog.current!.close(); }}>
+    <dialog ref={dialog} className="flight-panel" aria-labelledby="panel-title" onClose={() => void afterClosing(dialog.current!).then(onClose)} onClick={(e) => { if (e.target === e.currentTarget) dialog.current!.close(); }}>
       <div className="panel-body">
         <header>
           <div>
@@ -287,9 +301,10 @@ function FlightPanel({ itinerary, journey, flight, busy, error, onPick, onClose 
                 ) : <Included>Bags: check with the airline</Included>}
               </ul>
               {/* The price in the list was found with the bags of the trip, so it needs no other ones. */}
-              <button type="button" className="primary" disabled={busy || (!details && !problem)} aria-label={`Select ${fare.bags ? fareName(fare.bags) : 'standard fare'}, ${formatMoney(fare.price)}`} onClick={() => onPick(i === 0 ? undefined : fare.asked)}>{busy ? 'One moment…' : 'Select'}</button>
+              <button type="button" className="primary" disabled={busy || (!details && !problem)} aria-label={`Select ${fare.bags ? fareName(fare.bags) : 'standard fare'}, ${formatMoney(fare.price)}`} onClick={() => { setPressed(i); onPick(i === 0 ? undefined : fare.asked); }}>{busy && pressed === i ? 'One moment…' : 'Select'}</button>
             </li>
           ))}
+          {!details && !problem && <li className="fare-waiting" aria-hidden="true"><i /><i /><i /></li>}
         </ul>
         <p className="small" role="status">
           {problem ? <>{problem} <button type="button" className="quiet" onClick={() => setTries(tries + 1)}>Try again</button></>

@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
-import { MAX_INFANTS, MAX_SEATS, ONE_ADULT, partyOf, partyProblem, seatsOf } from '../../shared/party.ts';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { MAX_INFANTS, MAX_SEATS, ONE_ADULT, partyOf, partyProblem, partyText, peopleIn, seatsOf } from '../../shared/party.ts';
 import { ANY_TIME, cabinOf, CABINS, MAX_LEGS } from '../../shared/trip.ts';
 import type { AppConfig, Bags, Cabin, GeocodeResult, Travellers, TripRequest, TripType } from '../../shared/types.ts';
 import { AddressField, type AddressFieldHandle } from './AddressField.tsx';
@@ -30,7 +30,54 @@ const samePlace = (a: GeocodeResult | null, b: GeocodeResult | null) => a === b 
 
 const FIELDS = ['origin', 'destination', 'departDate', 'returnDate', 'travellers'];
 
-const PEOPLE: Record<keyof Travellers, string> = { adults: 'Adults', children: 'Children, 2 to 11', infants: 'Infants, under 2' };
+const PEOPLE: Record<keyof Travellers, [name: string, about: string]> = { adults: ['Adults', '12 or older'], children: ['Children', '2 to 11 when they fly'], infants: ['Infants', 'Under 2, on an adult’s lap'] };
+
+/** Opens the browser's calendar. Older browsers do not let a page do that. */
+const openCalendar = (input: HTMLInputElement | null) => {
+  try { input?.showPicker(); } catch { /* The field still takes typing. */ }
+};
+
+/** One button that says who is going, and opens a counter for each kind of traveller. */
+function TravellersField({ party, problem, onChange }: { party: Travellers; problem?: string; onChange: (party: Travellers) => void }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!field.current!.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside); };
+  }, [open]);
+  const most: Travellers = { adults: MAX_SEATS - party.children, children: MAX_SEATS - party.adults, infants: Math.min(MAX_INFANTS, party.adults) };
+  const change = (kind: keyof Travellers, by: number) => {
+    const next = { ...party, [kind]: party[kind] + by };
+    onChange({ ...next, infants: Math.min(next.infants, next.adults) });
+  };
+  const all = peopleIn(party);
+  return (
+    <div className="field travellers" ref={field} onKeyDown={(e) => { if (e.key === 'Escape' && open) { setOpen(false); button.current!.focus(); } }}>
+      <span className="field-name" id={`${id}-name`}>Travellers</span>
+      <button ref={button} type="button" className="picker" aria-expanded={open} aria-labelledby={`${id}-name ${id}-value`} aria-describedby={problem} onClick={() => setOpen(!open)}>
+        <span id={`${id}-value`}>{all === party.adults ? partyText(party) : `${all} travellers`}</span>
+      </button>
+      {open && (
+        <div className="picker-panel" role="group" aria-labelledby={`${id}-name`}>
+          {(Object.keys(PEOPLE) as (keyof Travellers)[]).map((kind) => (
+            <div key={kind} className="counter" role="group" aria-label={PEOPLE[kind].join(', ')}>
+              <p><b>{PEOPLE[kind][0]}</b><small>{PEOPLE[kind][1]}</small></p>
+              <button type="button" aria-label="One fewer" aria-disabled={party[kind] <= (kind === 'adults' ? 1 : 0)} onClick={() => { if (party[kind] > (kind === 'adults' ? 1 : 0)) change(kind, -1); }}>−</button>
+              <output>{party[kind]}</output>
+              <button type="button" aria-label="One more" aria-disabled={party[kind] >= most[kind]} onClick={() => { if (party[kind] < most[kind]) change(kind, 1); }}>+</button>
+            </div>
+          ))}
+          <button type="button" className="secondary" onClick={() => { setOpen(false); button.current!.focus(); }}>Done</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function localToday(): string {
   const now = new Date();
@@ -55,6 +102,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
 
   const originField = useRef<AddressFieldHandle>(null);
   const destinationField = useRef<AddressFieldHandle>(null);
+  const departField = useRef<HTMLInputElement>(null);
   /** True after Plan trip found typed addresses that were not picked, so the next one opens by itself. */
   const offering = useRef(false);
 
@@ -110,7 +158,12 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     const problem = partyProblem(party);
     if (problem) found.travellers = problem;
     setOwn(found);
-    if (Object.keys(found).length) return;
+    if (Object.keys(found).length) {
+      const form = e.currentTarget as HTMLFormElement;
+      // The first field that needs something. An address with matches to pick from already has the cursor.
+      if (!offering.current) requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
+      return;
+    }
 
     const point = ({ label, lat, lon, countryCode, city }: GeocodeResult) => ({ label, lat, lon, countryCode, city });
     onSubmit({
@@ -124,23 +177,24 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
     clearing('origin', setOrigin)(value);
     if (value && offering.current && !destination && destinationField.current!.offer()) {
       setOwn((errors) => ({ ...errors, destination: 'Pick the right match.' }));
-    }
+    } else if (value && !destination) destinationField.current!.focus();
+  };
+  /** Once both ends are known, the date comes next. */
+  const pickDestination = (value: GeocodeResult | null) => {
+    chooseDestination(value);
+    if (!value || !origin || departDate) return;
+    departField.current?.focus();
+    openCalendar(departField.current);
   };
 
   const dateField = (name: 'departDate' | 'returnDate', label: string, value: string, set: (v: string) => void, min: string) => (
-    <div className="field">
+    <div className="field date">
       <label htmlFor={`${id}-${name}`}>{label}</label>
       <input
-        id={`${id}-${name}`} type="date" value={value} min={min} onChange={(e) => clearing(name, set)(e.target.value)}
+        id={`${id}-${name}`} ref={name === 'departDate' ? departField : undefined} type="date" value={value} min={min} onClick={(e) => openCalendar(e.currentTarget)} onChange={(e) => clearing(name, set)(e.target.value)}
         aria-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `${id}-${name}-error` : undefined}
       />
     </div>
-  );
-
-  const people = (kind: keyof Travellers, least: number, most: number, one: string, many: string) => (
-    <select aria-label={PEOPLE[kind]} value={party[kind]} onChange={(e) => clearing('travellers', setParty)({ ...party, [kind]: Number(e.target.value) })}>
-      {Array.from({ length: most + 1 - least }, (_, i) => i + least).map((n) => <option key={n} value={n}>{n} {n === 1 ? one : many}</option>)}
-    </select>
   );
 
   return (
@@ -164,7 +218,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v15m0 0-3.5-3.5M7 19l3.5-3.5M17 20V5m0 0-3.5 3.5M17 5l3.5 3.5" /></svg>
         </button>
-        <AddressField label="To" value={destination} ref={destinationField} onChange={chooseDestination} error={errors.destination} />
+        <AddressField label="To" value={destination} ref={destinationField} onChange={pickDestination} error={errors.destination} />
         {multi && dateField('departDate', 'Depart', departDate, setDepartDate, localToday())}
       </div>
       {multi && next.map((leg, i) => (
@@ -176,7 +230,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
             <AddressField label="To" value={leg.destination} onChange={(destination) => changeLeg(i, { destination })} />
             <div className="field">
               <label htmlFor={`${id}-leg-${leg.key}`}>Depart</label>
-              <input id={`${id}-leg-${leg.key}`} type="date" value={leg.departDate} min={next[i - 1]?.departDate || departDate || localToday()} onChange={(e) => changeLeg(i, { departDate: e.target.value })} />
+              <input id={`${id}-leg-${leg.key}`} type="date" onClick={(e) => openCalendar(e.currentTarget)} value={leg.departDate} min={next[i - 1]?.departDate || departDate || localToday()} onChange={(e) => changeLeg(i, { departDate: e.target.value })} />
             </div>
           </div>
           {errors[`more.${i}`] && <p className="error" role="alert">{errors[`more.${i}`]}</p>}
@@ -187,14 +241,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
       <div className="options">
         {!multi && dateField('departDate', 'Depart', departDate, setDepartDate, localToday())}
         {roundTrip && dateField('returnDate', 'Return', returnDate, setReturnDate, departDate || localToday())}
-        <fieldset className="field travellers" aria-describedby={errors.travellers ? `${id}-travellers-error` : undefined}>
-          <legend>Travellers</legend>
-          <div className="joined-input">
-            {people('adults', 1, MAX_SEATS, 'adult', 'adults')}
-            {people('children', 0, MAX_SEATS - 1, 'child', 'children')}
-            {people('infants', 0, MAX_INFANTS, 'infant', 'infants')}
-          </div>
-        </fieldset>
+        <TravellersField party={party} problem={errors.travellers ? `${id}-travellers-error` : undefined} onChange={clearing('travellers', setParty)} />
         <div className="field cabin">
           <label htmlFor={`${id}-cabin`}>Cabin</label>
           <select id={`${id}-cabin`} value={cabin} onChange={(e) => setCabin(e.target.value as Cabin)}>
@@ -207,7 +254,7 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
             {BAGS.map(([name], i) => <option key={name} value={i}>{name}</option>)}
           </select>
         </div>
-        <div className="field">
+        <div className="field currency">
           <label htmlFor={`${id}-currency`}>Show fares in</label>
           <select id={`${id}-currency`} value={currency} onChange={(e) => setCurrency(e.target.value)}>
             {config.currencies.map((c) => <option key={c}>{c}</option>)}
@@ -215,7 +262,6 @@ export function TripForm({ config, busy, error, initial, onSubmit }: Props) {
         </div>
         <button className="primary" disabled={busy}>{busy ? 'Planning…' : 'Plan trip'}</button>
       </div>
-      {party.children + party.infants > 0 && <p className="hint">Children are 2 to 11 when they fly. Infants are under 2 and sit on an adult’s lap.</p>}
       {errors.travellers && <p className="error" id={`${id}-travellers-error`} role="alert">{errors.travellers}</p>}
       {/* Below the row, because a date field is too narrow to hold a sentence. */}
       {(errors.departDate || (roundTrip && errors.returnDate)) && (

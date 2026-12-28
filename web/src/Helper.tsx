@@ -74,7 +74,7 @@ export function Helper({ trip, typed, busy, onAction, onAnswer }: {
     }
   };
 
-  if (!open) return <button ref={opener} type="button" className="helper-open" onClick={() => setOpen(true)}>Booking helper</button>;
+  if (!open) return <button ref={opener} type="button" className="helper-open" aria-label="Booking helper" onClick={() => setOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4z" /></svg><span>Booking helper</span></button>;
   return (
     <section className="helper" aria-labelledby="helper-title" onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
       <header>

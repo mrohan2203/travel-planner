@@ -5,6 +5,7 @@ import { stepIn, LANGUAGES, languageAt, phraseIn, PHRASE_KEYS, type Language } f
 import { cardSteps, staffLanguages } from '../../shared/travelCard.ts';
 import type { Itinerary, Journey } from '../../shared/types.ts';
 import { formatDate, formatTime, placeName } from './format.ts';
+import { afterClosing } from './motion.ts';
 import { useAirports } from './mapMath.ts';
 
 interface Details { name: string; reads: Language; contact: string; phone: string }
@@ -86,7 +87,7 @@ function CardDialog({ itinerary, references, onClose }: { itinerary: Itinerary; 
   const set = (change: Partial<Details>) => setDetails((now) => ({ ...now, ...change }));
   const { journeys } = itinerary;
   return (
-    <dialog ref={dialog} className="card-dialog" aria-labelledby={`${id}-title`} onClose={onClose}>
+    <dialog ref={dialog} className="card-dialog" aria-labelledby={`${id}-title`} onClose={() => void afterClosing(dialog.current!).then(onClose)}>
       <div className="card-controls">
         <div className="reach-title"><h2 id={`${id}-title`}>Travel card</h2><button type="button" className="quiet" onClick={onClose}>Close</button></div>
         <p>Large print, one step at a time, for someone who rarely flies. It works on paper, with no phone.</p>
